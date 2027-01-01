@@ -33,15 +33,32 @@ export interface ItemService {
   gstSlab: GstSlab;
 }
 
-export type DemoInvoiceStatus = "Paid" | "Due" | "Overdue" | "Partial";
+export type InvoiceStatus = "Draft" | "Sent";
 
-export interface DemoInvoiceSummary {
+export type InvoiceTaxType = "regular" | "no_gst" | "reverse_charge";
+
+export interface InvoiceLineItem {
+  id: string;
+  itemId?: string; // optional link to catalog ItemService
+  description: string;
+  hsnSac: string;
+  quantity: number;
+  unit: string;
+  rateInr: number;
+  discountInr: number;
+  gstSlab: GstSlab;
+}
+
+export interface Invoice {
   id: string;
   invoiceNumber: string;
-  customerName: string;
-  customerBusiness: string;
-  issueDate: string;
-  dueDate: string;
-  amountInr: number;
-  status: DemoInvoiceStatus;
+  customerId: string;
+  invoiceDate: string; // YYYY-MM-DD
+  dueDate: string; // YYYY-MM-DD
+  taxType: InvoiceTaxType;
+  lines: InvoiceLineItem[];
+  notes: string;
+  terms: string;
+  status: InvoiceStatus;
+  createdAt: string;
 }

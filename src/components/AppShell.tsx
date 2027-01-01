@@ -34,13 +34,13 @@ interface FutureNavItem {
 
 const ACTIVE_NAV: NavItem[] = [
   { label: "Dashboard", href: "/", icon: LayoutDashboard },
+  { label: "Invoices", href: "/invoices", icon: FileText },
   { label: "Business Profile", href: "/business-profile", icon: Building2 },
   { label: "Customers", href: "/customers", icon: Users },
   { label: "Items / Services", href: "/items", icon: Package },
 ];
 
 const FUTURE_NAV: FutureNavItem[] = [
-  { label: "Invoices", milestone: "Milestone 2", icon: FileText },
   { label: "Quotes", milestone: "Milestone 3", icon: FileSpreadsheet },
   { label: "Payments", milestone: "Milestone 3", icon: Wallet },
   { label: "Reports", milestone: "Milestone 4", icon: BarChart3 },
@@ -73,7 +73,7 @@ function AdnexLogo() {
           <span className="text-base font-medium text-blue-600">Invoice</span>
         </div>
         <p className="text-[11px] font-medium text-slate-500">
-          Milestone 1 Preview
+          Milestone 2 Preview
         </p>
       </div>
     </div>
@@ -111,7 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div>
           <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Foundation (M1)
+            Workspace
           </p>
           <ul className="space-y-1">
             {ACTIVE_NAV.map((item) => {
@@ -192,15 +192,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
+    <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex print:bg-white">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64 print:hidden">
         {sidebarContent}
       </aside>
 
       {/* Mobile Drawer Overlay */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+        <div className="fixed inset-0 z-40 flex lg:hidden print:hidden">
           <div
             className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
@@ -213,9 +213,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content Column */}
-      <div className="flex min-h-screen flex-1 flex-col lg:pl-64">
+      <div className="flex min-h-screen flex-1 flex-col lg:pl-64 print:pl-0">
         {/* Mobile Header */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 lg:hidden">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 lg:hidden print:hidden">
           <Link href="/" className="focus:outline-none">
             <AdnexLogo />
           </Link>
@@ -232,19 +232,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Demo Banner */}
         <div
           role="status"
-          className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-amber-900 sm:px-6 lg:px-8"
+          className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-amber-900 sm:px-6 lg:px-8 print:hidden"
         >
           <div className="mx-auto flex max-w-6xl items-center gap-2.5 text-xs sm:text-sm font-medium">
             <Info className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              Milestone 1 preview — demo data only, changes are not saved yet.
+              Milestone 2 preview — demo data only, changes are not saved yet.
             </span>
           </div>
         </div>
 
         {/* Page Body */}
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 print:p-0">
+          <div className="mx-auto max-w-6xl print:max-w-none">{children}</div>
         </main>
       </div>
     </div>

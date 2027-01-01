@@ -1,66 +1,88 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import Link from "next/link";
 import {
   IndianRupee,
-  CheckCircle2,
   Clock,
-  AlertTriangle,
+  FileText,
+  Send,
   Building2,
   Users,
   Package,
   FilePlus2,
   ArrowRight,
 } from "lucide-react";
-import { DEMO_INVOICES, formatInr } from "@/data/demo-data";
 import { useDemoStore } from "@/context/DemoStoreContext";
-import { DemoInvoiceStatus } from "@/types/invoice";
+import {
+  calculateInvoiceTotals,
+  formatDisplayDate,
+  formatInrFromPaise,
+} from "@/lib/gst";
+import { InvoiceStatus } from "@/types/invoice";
 
-const STATUS_BADGE_CLASSES: Record<DemoInvoiceStatus, string> = {
-  Paid: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  Due: "bg-blue-50 text-blue-700 border-blue-200",
-  Overdue: "bg-rose-50 text-rose-700 border-rose-200",
-  Partial: "bg-amber-50 text-amber-700 border-amber-200",
+const STATUS_BADGE_CLASSES: Record<InvoiceStatus, string> = {
+  Draft: "bg-slate-100 text-slate-700 border-slate-200",
+  Sent: "bg-blue-50 text-blue-700 border-blue-200",
 };
 
 export default function DashboardPage() {
-  const { businessProfile, customers, items } = useDemoStore();
+  const { businessProfile, customers, items, invoices } = useDemoStore();
 
-  // Fictional demo summary metrics (Milestone 1 static demo figures)
-  const totalInvoiced = 181380;
-  const amountReceived = 74500;
-  const amountDue = 106880;
-  const overdueCount = 1;
+  const invoiceSummaries = useMemo(() => {
+    return invoices.map((inv) => {
+      const customer = customers.find((c) => c.id === inv.customerId);
+      const totals = calculateInvoiceTotals({
+        lines: inv.lines,
+        businessState: businessProfile.state,
+        customerState: customer?.state ?? businessProfile.state,
+        taxType: inv.taxType,
+      });
+      return {
+        invoice: inv,
+        customer,
+        grandTotalPaise: totals.grandTotalPaise,
+      };
+    });
+  }, [invoices, customers, businessProfile.state]);
+
+  const totalInvoicedPaise = invoiceSummaries.reduce(
+    (sum, entry) => sum + entry.grandTotalPaise,
+    0
+  );
+  // Milestone 2: payments are Milestone 3, so amount due equals total invoiced.
+  const amountDuePaise = totalInvoicedPaise;
+  const draftCount = invoices.filter((inv) => inv.status === "Draft").length;
+  const sentCount = invoices.filter((inv) => inv.status === "Sent").length;
 
   const summaryCards = [
     {
       label: "Total Invoiced (Demo)",
-      value: formatInr(totalInvoiced),
-      subtext: "5 fictional invoices",
+      value: formatInrFromPaise(totalInvoicedPaise, { showDecimals: false }),
+      subtext: `${invoices.length} demo invoice${invoices.length === 1 ? "" : "s"}`,
       icon: IndianRupee,
       accent: "bg-blue-50 text-blue-600",
     },
     {
-      label: "Amount Received (Demo)",
-      value: formatInr(amountReceived),
-      subtext: "Demo collections",
-      icon: CheckCircle2,
-      accent: "bg-emerald-50 text-emerald-600",
-    },
-    {
       label: "Amount Due (Demo)",
-      value: formatInr(amountDue),
-      subtext: "Across open demo bills",
+      value: formatInrFromPaise(amountDuePaise, { showDecimals: false }),
+      subtext: "Equals total (payments in M3)",
       icon: Clock,
       accent: "bg-amber-50 text-amber-600",
     },
     {
-      label: "Overdue Count (Demo)",
-      value: String(overdueCount),
-      subtext: "1 demo invoice past due",
-      icon: AlertTriangle,
-      accent: "bg-rose-50 text-rose-600",
+      label: "Draft Invoices",
+      value: String(draftCount),
+      subtext: "Ready to review or send",
+      icon: FileText,
+      accent: "bg-slate-100 text-slate-600",
+    },
+    {
+      label: "Sent Invoices",
+      value: String(sentCount),
+      subtext: "Marked as sent in session",
+      icon: Send,
+      accent: "bg-emerald-50 text-emerald-600",
     },
   ];
 
@@ -86,6 +108,14 @@ export default function DashboardPage() {
             {items.length} demo items
           </p>
         </div>
+
+        <Link
+          href="/invoices/new"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700"
+        >
+          <FilePlus2 className="h-4 w-4" />
+          <span>New Invoice</span>
+        </Link>
       </div>
 
       {/* Summary Cards */}
@@ -128,13 +158,16 @@ export default function DashboardPage() {
                 Recent Invoices (Demo Data)
               </h2>
               <p className="text-xs text-slate-500">
-                Fictional sample list — invoice creation &amp; GST math arrive in
-                Milestone 2
+                Synced with your in-session invoices — click any row for A4
+                preview
               </p>
             </div>
-            <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-              Preview only
-            </span>
+            <Link
+              href="/invoices"
+              className="text-xs font-semibold text-blue-600 hover:text-blue-700"
+            >
+              View all →
+            </Link>
           </div>
 
           <div className="overflow-x-auto">
@@ -149,30 +182,36 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {DEMO_INVOICES.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50/60">
-                    <td className="whitespace-nowrap px-5 py-3.5 font-medium text-slate-900">
-                      {inv.invoiceNumber}
+                {invoiceSummaries.slice(0, 6).map(({ invoice, customer, grandTotalPaise }) => (
+                  <tr key={invoice.id} className="hover:bg-slate-50/60">
+                    <td className="whitespace-nowrap px-5 py-3.5 font-medium text-blue-600">
+                      <Link
+                        href={`/invoices/${invoice.id}`}
+                        className="hover:underline"
+                      >
+                        {invoice.invoiceNumber}
+                      </Link>
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="font-medium text-slate-800">
-                        {inv.customerBusiness}
+                        {customer?.businessName ?? "Unknown Customer"}
                       </div>
                       <div className="text-xs text-slate-500">
-                        {inv.customerName} • {inv.issueDate}
+                        {customer?.name ?? "—"} •{" "}
+                        {formatDisplayDate(invoice.invoiceDate)}
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">
-                      {inv.dueDate}
+                      {formatDisplayDate(invoice.dueDate)}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-right font-semibold text-slate-900">
-                      {formatInr(inv.amountInr)}
+                      {formatInrFromPaise(grandTotalPaise, { showDecimals: false })}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5">
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[inv.status]}`}
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[invoice.status]}`}
                       >
-                        {inv.status}
+                        {invoice.status}
                       </span>
                     </td>
                   </tr>
@@ -189,10 +228,32 @@ export default function DashboardPage() {
               Quick Actions
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Explore and test Milestone 1 foundation screens
+              Create GST invoices or manage demo masters
             </p>
 
             <div className="mt-4 space-y-2.5">
+              <Link
+                href="/invoices/new"
+                className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm font-semibold text-blue-700 transition hover:bg-blue-100/70"
+              >
+                <span className="flex items-center gap-3">
+                  <FilePlus2 className="h-4 w-4 text-blue-600" />
+                  <span>New GST Invoice</span>
+                </span>
+                <ArrowRight className="h-4 w-4 text-blue-500" />
+              </Link>
+
+              <Link
+                href="/invoices"
+                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
+              >
+                <span className="flex items-center gap-3">
+                  <FileText className="h-4 w-4 text-blue-600" />
+                  <span>All Invoices</span>
+                </span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
+              </Link>
+
               <Link
                 href="/customers"
                 className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
@@ -225,30 +286,15 @@ export default function DashboardPage() {
                 </span>
                 <ArrowRight className="h-4 w-4 text-slate-400" />
               </Link>
-
-              <button
-                type="button"
-                disabled
-                title="Invoice creation arrives in Milestone 2"
-                className="flex w-full cursor-not-allowed items-center justify-between rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-400"
-              >
-                <span className="flex items-center gap-3">
-                  <FilePlus2 className="h-4 w-4 text-slate-300" />
-                  <span>New GST Invoice</span>
-                </span>
-                <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
-                  M2
-                </span>
-              </button>
             </div>
           </div>
 
           <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-xs text-blue-900">
-            <p className="font-semibold">Milestone 1 Scope</p>
+            <p className="font-semibold">Milestone 2 Scope</p>
             <p className="mt-1 leading-relaxed text-blue-800">
-              All figures and records shown here are fictional demo data stored
-              in memory for UI preview. Database persistence, GST calculations,
-              and A4 PDF print views are planned for later milestones.
+              Includes GST invoice creation/editing, CGST/SGST vs IGST split,
+              No-GST &amp; Reverse Charge modes, round-off, Indian amount in
+              words, A4 print view, and local demo UPI QR.
             </p>
           </div>
         </section>
