@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   SEED_BUSINESS_PROFILE,
   SEED_CREDIT_NOTES,
@@ -12,12 +12,6 @@ import {
   SEED_RECURRING_TEMPLATES,
 } from "@/data/demo-data";
 import {
-  advanceDateByFrequency,
-  computeInvoiceFinancials,
-  getTodayIso,
-  toPaise,
-} from "@/lib/gst";
-import {
   BusinessProfile,
   CreditNote,
   Customer,
@@ -27,8 +21,14 @@ import {
   Quote,
   RecurringTemplate,
 } from "@/types/invoice";
+import type { DocCounterType, NumberingCounter, PersistedState } from "@/lib/db";
+
+type MutateResult<T = void> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
 
 interface DemoStoreContextValue {
+  isLoaded: boolean;
   businessProfile: BusinessProfile;
   customers: Customer[];
   items: ItemService[];
@@ -37,62 +37,56 @@ interface DemoStoreContextValue {
   creditNotes: CreditNote[];
   recurringTemplates: RecurringTemplate[];
   payments: Payment[];
-  updateBusinessProfile: (profile: BusinessProfile) => void;
-  addCustomer: (customer: Omit<Customer, "id">) => void;
-  addItem: (item: Omit<ItemService, "id">) => void;
-  addInvoice: (invoice: Omit<Invoice, "id" | "createdAt">) => Invoice;
+  counters: Record<DocCounterType, NumberingCounter>;
+  updateBusinessProfile: (profile: BusinessProfile) => Promise<MutateResult>;
+  addCustomer: (customer: Omit<Customer, "id">) => Promise<MutateResult<Customer>>;
+  addItem: (item: Omit<ItemService, "id">) => Promise<MutateResult<ItemService>>;
+  addInvoice: (invoice: Omit<Invoice, "id" | "createdAt">) => Promise<MutateResult<Invoice>>;
   updateInvoice: (
     id: string,
     invoice: Omit<Invoice, "id" | "createdAt">
-  ) => void;
-  markInvoiceAsSent: (id: string) => void;
+  ) => Promise<MutateResult>;
+  markInvoiceAsSent: (id: string) => Promise<MutateResult>;
   getNextInvoiceNumber: () => string;
-  addQuote: (quote: Omit<Quote, "id" | "createdAt">) => Quote;
-  updateQuote: (id: string, quote: Omit<Quote, "id" | "createdAt">) => void;
-  convertQuoteToInvoice: (
-    quoteId: string
-  ) => { ok: true; invoice: Invoice } | { ok: false; error: string };
+  addQuote: (quote: Omit<Quote, "id" | "createdAt">) => Promise<MutateResult<Quote>>;
+  updateQuote: (id: string, quote: Omit<Quote, "id" | "createdAt">) => Promise<MutateResult>;
+  convertQuoteToInvoice: (quoteId: string) => Promise<MutateResult<Invoice>>;
   getNextQuoteNumber: () => string;
-  addCreditNote: (
-    cn: Omit<CreditNote, "id" | "createdAt">
-  ) => CreditNote;
+  addCreditNote: (cn: Omit<CreditNote, "id" | "createdAt">) => Promise<MutateResult<CreditNote>>;
   updateCreditNote: (
     id: string,
     cn: Omit<CreditNote, "id" | "createdAt">
-  ) => void;
-  issueCreditNote: (id: string) => void;
+  ) => Promise<MutateResult>;
+  issueCreditNote: (id: string) => Promise<MutateResult>;
   getNextCreditNoteNumber: () => string;
   addRecurringTemplate: (
     tpl: Omit<RecurringTemplate, "id" | "createdAt">
-  ) => RecurringTemplate;
+  ) => Promise<MutateResult<RecurringTemplate>>;
   updateRecurringTemplate: (
     id: string,
     tpl: Omit<RecurringTemplate, "id" | "createdAt">
-  ) => void;
+  ) => Promise<MutateResult>;
   generateInvoiceFromTemplate: (
     templateId: string
-  ) => { ok: true; invoice: Invoice } | { ok: false; error: string };
+  ) => Promise<MutateResult<Invoice>>;
   addPayment: (
     payment: Omit<Payment, "id" | "createdAt">
-  ) => { ok: true; payment: Payment } | { ok: false; error: string };
-  deletePayment: (paymentId: string) => void;
+  ) => Promise<MutateResult<Payment>>;
+  deletePayment: (paymentId: string) => Promise<MutateResult>;
 }
+
+const DEFAULT_COUNTERS: Record<DocCounterType, NumberingCounter> = {
+  invoice: { docType: "invoice", prefix: "INV-", nextNumber: 2605 },
+  quote: { docType: "quote", prefix: "QT-", nextNumber: 2604 },
+  credit_note: { docType: "credit_note", prefix: "CN-", nextNumber: 2602 },
+};
 
 const DemoStoreContext = createContext<DemoStoreContextValue | undefined>(
   undefined
 );
 
-function nextSeriesNumber(prefix: string, existingNumbers: string[], base: number): string {
-  const maxNum = existingNumbers.reduce((max, numStr) => {
-    const match = numStr.match(/(\d+)$/);
-    if (!match) return max;
-    const num = parseInt(match[1], 10);
-    return Number.isFinite(num) && num > max ? num : max;
-  }, base);
-  return `${prefix}${maxNum + 1}`;
-}
-
 export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
+  const [isLoaded, setIsLoaded] = useState(false);
   const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(
     SEED_BUSINESS_PROFILE
   );
@@ -107,293 +101,99 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
     RecurringTemplate[]
   >(SEED_RECURRING_TEMPLATES);
   const [payments, setPayments] = useState<Payment[]>(SEED_PAYMENTS);
+  const [counters, setCounters] =
+    useState<Record<DocCounterType, NumberingCounter>>(DEFAULT_COUNTERS);
 
-  const updateBusinessProfile = (profile: BusinessProfile) => {
-    setBusinessProfile(profile);
-  };
+  const applyState = useCallback((state: PersistedState) => {
+    setBusinessProfile(state.businessProfile);
+    setCustomers(state.customers);
+    setItems(state.items);
+    setInvoices(state.invoices);
+    setQuotes(state.quotes);
+    setCreditNotes(state.creditNotes);
+    setRecurringTemplates(state.recurringTemplates);
+    setPayments(state.payments);
+    if (state.counters) {
+      setCounters(state.counters);
+    }
+  }, []);
 
-  const addCustomer = (customer: Omit<Customer, "id">) => {
-    setCustomers((prev) => [{ ...customer, id: `cust-${Date.now()}` }, ...prev]);
-  };
-
-  const addItem = (item: Omit<ItemService, "id">) => {
-    setItems((prev) => [{ ...item, id: `item-${Date.now()}` }, ...prev]);
-  };
-
-  const getNextInvoiceNumber = (): string =>
-    nextSeriesNumber(
-      "INV-",
-      invoices.map((i) => i.invoiceNumber),
-      2600
-    );
-
-  const getNextQuoteNumber = (): string =>
-    nextSeriesNumber(
-      "QT-",
-      quotes.map((q) => q.quoteNumber),
-      2600
-    );
-
-  const getNextCreditNoteNumber = (): string =>
-    nextSeriesNumber(
-      "CN-",
-      creditNotes.map((c) => c.creditNoteNumber),
-      2600
-    );
-
-  const addInvoice = (
-    invoice: Omit<Invoice, "id" | "createdAt">
-  ): Invoice => {
-    const newInvoice: Invoice = {
-      ...invoice,
-      id: `inv-${Date.now()}`,
-      createdAt: new Date().toISOString(),
+  useEffect(() => {
+    let active = true;
+    fetch("/api/state", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data: PersistedState) => {
+        if (active && data && data.businessProfile) {
+          applyState(data);
+        }
+      })
+      .catch(() => {
+        // fallback already seeded
+      })
+      .finally(() => {
+        if (active) setIsLoaded(true);
+      });
+    return () => {
+      active = false;
     };
-    setInvoices((prev) => [newInvoice, ...prev]);
-    return newInvoice;
+  }, [applyState]);
+
+  const mutate = useCallback(
+    async <T = void>(
+      action: string,
+      payload: unknown
+    ): Promise<MutateResult<T>> => {
+      try {
+        const res = await fetch("/api/mutate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, payload }),
+        });
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: T;
+          state?: PersistedState;
+          error?: string;
+        };
+        if (!res.ok || !json.ok) {
+          return {
+            ok: false,
+            error: json.error ?? "Operation failed.",
+          };
+        }
+        if (json.state) {
+          applyState(json.state);
+        }
+        return { ok: true, data: json.data as T };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Network error.",
+        };
+      }
+    },
+    [applyState]
+  );
+
+  const getNextInvoiceNumber = (): string => {
+    const c = counters.invoice;
+    return `${c.prefix}${c.nextNumber}`;
   };
 
-  const updateInvoice = (
-    id: string,
-    invoice: Omit<Invoice, "id" | "createdAt">
-  ) => {
-    setInvoices((prev) =>
-      prev.map((existing) =>
-        existing.id === id ? { ...existing, ...invoice } : existing
-      )
-    );
+  const getNextQuoteNumber = (): string => {
+    const c = counters.quote;
+    return `${c.prefix}${c.nextNumber}`;
   };
 
-  const markInvoiceAsSent = (id: string) => {
-    setInvoices((prev) =>
-      prev.map((existing) =>
-        existing.id === id ? { ...existing, status: "Sent" } : existing
-      )
-    );
-  };
-
-  const addQuote = (quote: Omit<Quote, "id" | "createdAt">): Quote => {
-    const newQuote: Quote = {
-      ...quote,
-      id: `qt-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    };
-    setQuotes((prev) => [newQuote, ...prev]);
-    return newQuote;
-  };
-
-  const updateQuote = (
-    id: string,
-    quote: Omit<Quote, "id" | "createdAt">
-  ) => {
-    setQuotes((prev) =>
-      prev.map((existing) =>
-        existing.id === id ? { ...existing, ...quote } : existing
-      )
-    );
-  };
-
-  const convertQuoteToInvoice = (
-    quoteId: string
-  ): { ok: true; invoice: Invoice } | { ok: false; error: string } => {
-    const quote = quotes.find((q) => q.id === quoteId);
-    if (!quote) {
-      return { ok: false, error: "Quote not found." };
-    }
-    if (quote.status === "Converted" || quote.convertedInvoiceId) {
-      return { ok: false, error: "This quote has already been converted." };
-    }
-    if (quote.status !== "Sent" && quote.status !== "Accepted") {
-      return {
-        ok: false,
-        error: "Only Sent or Accepted quotes can be converted to an invoice.",
-      };
-    }
-
-    const today = getTodayIso();
-    const dueDate = advanceDateByFrequency(today, "Monthly").slice(0, 10);
-    const createdInvoice = addInvoice({
-      invoiceNumber: getNextInvoiceNumber(),
-      customerId: quote.customerId,
-      invoiceDate: today,
-      dueDate,
-      taxType: quote.taxType,
-      lines: quote.lines.map((l, idx) => ({
-        ...l,
-        id: `line-${Date.now()}-${idx}`,
-      })),
-      notes: quote.notes,
-      terms: quote.terms,
-      status: "Draft",
-      sourceQuoteId: quote.id,
-    });
-
-    setQuotes((prev) =>
-      prev.map((q) =>
-        q.id === quote.id
-          ? {
-              ...q,
-              status: "Converted",
-              convertedInvoiceId: createdInvoice.id,
-            }
-          : q
-      )
-    );
-
-    return { ok: true, invoice: createdInvoice };
-  };
-
-  const addCreditNote = (
-    cn: Omit<CreditNote, "id" | "createdAt">
-  ): CreditNote => {
-    const newCn: CreditNote = {
-      ...cn,
-      id: `cn-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    };
-    setCreditNotes((prev) => [newCn, ...prev]);
-    return newCn;
-  };
-
-  const updateCreditNote = (
-    id: string,
-    cn: Omit<CreditNote, "id" | "createdAt">
-  ) => {
-    setCreditNotes((prev) =>
-      prev.map((existing) =>
-        existing.id === id ? { ...existing, ...cn } : existing
-      )
-    );
-  };
-
-  const issueCreditNote = (id: string) => {
-    setCreditNotes((prev) =>
-      prev.map((existing) =>
-        existing.id === id ? { ...existing, status: "Issued" } : existing
-      )
-    );
-  };
-
-  const addRecurringTemplate = (
-    tpl: Omit<RecurringTemplate, "id" | "createdAt">
-  ): RecurringTemplate => {
-    const newTpl: RecurringTemplate = {
-      ...tpl,
-      id: `rec-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    };
-    setRecurringTemplates((prev) => [newTpl, ...prev]);
-    return newTpl;
-  };
-
-  const updateRecurringTemplate = (
-    id: string,
-    tpl: Omit<RecurringTemplate, "id" | "createdAt">
-  ) => {
-    setRecurringTemplates((prev) =>
-      prev.map((existing) =>
-        existing.id === id ? { ...existing, ...tpl } : existing
-      )
-    );
-  };
-
-  const generateInvoiceFromTemplate = (
-    templateId: string
-  ): { ok: true; invoice: Invoice } | { ok: false; error: string } => {
-    const tpl = recurringTemplates.find((t) => t.id === templateId);
-    if (!tpl) {
-      return { ok: false, error: "Recurring template not found." };
-    }
-    if (tpl.status !== "Active") {
-      return { ok: false, error: "Only Active templates can generate invoices." };
-    }
-
-    const invoiceDate = tpl.nextInvoiceDate || getTodayIso();
-    const dueObj = new Date(`${invoiceDate}T00:00:00`);
-    dueObj.setDate(dueObj.getDate() + 15);
-    const dueDate = `${dueObj.getFullYear()}-${String(
-      dueObj.getMonth() + 1
-    ).padStart(2, "0")}-${String(dueObj.getDate()).padStart(2, "0")}`;
-
-    const createdInvoice = addInvoice({
-      invoiceNumber: getNextInvoiceNumber(),
-      customerId: tpl.customerId,
-      invoiceDate,
-      dueDate,
-      taxType: tpl.taxType,
-      lines: tpl.lines.map((l, idx) => ({
-        ...l,
-        id: `line-${Date.now()}-${idx}`,
-      })),
-      notes: tpl.notes,
-      terms: tpl.terms,
-      status: "Draft",
-      sourceRecurringId: tpl.id,
-    });
-
-    const nextDate = advanceDateByFrequency(invoiceDate, tpl.frequency);
-    setRecurringTemplates((prev) =>
-      prev.map((t) =>
-        t.id === tpl.id ? { ...t, nextInvoiceDate: nextDate } : t
-      )
-    );
-
-    return { ok: true, invoice: createdInvoice };
-  };
-
-  const addPayment = (
-    payment: Omit<Payment, "id" | "createdAt">
-  ): { ok: true; payment: Payment } | { ok: false; error: string } => {
-    const inv = invoices.find((i) => i.id === payment.invoiceId);
-    if (!inv) {
-      return { ok: false, error: "Invoice not found." };
-    }
-    if (inv.status === "Draft") {
-      return {
-        ok: false,
-        error: "Cannot record payment against a Draft invoice. Mark it Sent first.",
-      };
-    }
-
-    const amountPaise = toPaise(payment.amountInr);
-    if (!Number.isFinite(payment.amountInr) || amountPaise <= 0) {
-      return { ok: false, error: "Payment amount must be greater than zero." };
-    }
-
-    const customer = customers.find((c) => c.id === inv.customerId);
-    const fin = computeInvoiceFinancials({
-      invoice: inv,
-      businessState: businessProfile.state,
-      customerState: customer?.state ?? businessProfile.state,
-      creditNotes,
-      payments,
-    });
-
-    if (amountPaise > fin.balanceDuePaise) {
-      return {
-        ok: false,
-        error: `Payment exceeds current balance due (₹${(
-          fin.balanceDuePaise / 100
-        ).toFixed(2)}).`,
-      };
-    }
-
-    const newPayment: Payment = {
-      ...payment,
-      id: `pay-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    };
-    setPayments((prev) => [newPayment, ...prev]);
-    return { ok: true, payment: newPayment };
-  };
-
-  const deletePayment = (paymentId: string) => {
-    setPayments((prev) => prev.filter((p) => p.id !== paymentId));
+  const getNextCreditNoteNumber = (): string => {
+    const c = counters.credit_note;
+    return `${c.prefix}${c.nextNumber}`;
   };
 
   return (
     <DemoStoreContext.Provider
       value={{
+        isLoaded,
         businessProfile,
         customers,
         items,
@@ -402,26 +202,33 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         creditNotes,
         recurringTemplates,
         payments,
-        updateBusinessProfile,
-        addCustomer,
-        addItem,
-        addInvoice,
-        updateInvoice,
-        markInvoiceAsSent,
+        counters,
+        updateBusinessProfile: (profile) =>
+          mutate("updateBusinessProfile", profile),
+        addCustomer: (customer) => mutate<Customer>("addCustomer", customer),
+        addItem: (item) => mutate<ItemService>("addItem", item),
+        addInvoice: (invoice) => mutate<Invoice>("addInvoice", invoice),
+        updateInvoice: (id, invoice) =>
+          mutate("updateInvoice", { id, invoice }),
+        markInvoiceAsSent: (id) => mutate("markInvoiceAsSent", { id }),
         getNextInvoiceNumber,
-        addQuote,
-        updateQuote,
-        convertQuoteToInvoice,
+        addQuote: (quote) => mutate<Quote>("addQuote", quote),
+        updateQuote: (id, quote) => mutate("updateQuote", { id, quote }),
+        convertQuoteToInvoice: (quoteId) =>
+          mutate<Invoice>("convertQuoteToInvoice", { quoteId }),
         getNextQuoteNumber,
-        addCreditNote,
-        updateCreditNote,
-        issueCreditNote,
+        addCreditNote: (cn) => mutate<CreditNote>("addCreditNote", cn),
+        updateCreditNote: (id, cn) => mutate("updateCreditNote", { id, cn }),
+        issueCreditNote: (id) => mutate("issueCreditNote", { id }),
         getNextCreditNoteNumber,
-        addRecurringTemplate,
-        updateRecurringTemplate,
-        generateInvoiceFromTemplate,
-        addPayment,
-        deletePayment,
+        addRecurringTemplate: (tpl) =>
+          mutate<RecurringTemplate>("addRecurringTemplate", tpl),
+        updateRecurringTemplate: (id, tpl) =>
+          mutate("updateRecurringTemplate", { id, tpl }),
+        generateInvoiceFromTemplate: (templateId) =>
+          mutate<Invoice>("generateInvoiceFromTemplate", { templateId }),
+        addPayment: (payment) => mutate<Payment>("addPayment", payment),
+        deletePayment: (paymentId) => mutate("deletePayment", { paymentId }),
       }}
     >
       {children}

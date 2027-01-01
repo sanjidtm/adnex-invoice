@@ -113,7 +113,7 @@ export function CreditNoteForm({
     selectedInvoice?.taxType,
   ]);
 
-  const handleSave = (targetStatus: CreditNoteStatus) => {
+  const handleSave = async (targetStatus: CreditNoteStatus) => {
     setError("");
     if (!selectedInvoice) {
       setError("Please select an original invoice.");
@@ -189,11 +189,19 @@ export function CreditNoteForm({
     };
 
     if (mode === "edit" && initialCreditNote) {
-      updateCreditNote(initialCreditNote.id, payload);
+      const res = await updateCreditNote(initialCreditNote.id, payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
       router.push(`/credit-notes/${initialCreditNote.id}`);
     } else {
-      const created = addCreditNote(payload);
-      router.push(`/credit-notes/${created.id}`);
+      const res = await addCreditNote(payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      router.push(`/credit-notes/${res.data.id}`);
     }
   };
 

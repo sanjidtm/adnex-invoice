@@ -2,7 +2,11 @@
 
 Original GST invoice generator by ADNEX for small businesses, agencies, and consultants in India who send proper A4 invoices and get paid by bank transfer or UPI.
 
-> Status: **Milestone 3 complete** (Quotes, credit notes, recurring templates, payments/dues, and WhatsApp/email share — fictional demo data only, in-memory state, no database yet). Awaiting preview verdict before Milestone 4.
+> Status: **Milestone 4 complete** (SQLite persistence at `data/adnex-invoice.db`, unique document numbering, search/filters, Reports, local CSV/Excel exports, and GSTR-1 / GSTR-3B helpers — fictional demo data only). Awaiting preview verdict before Milestone 5.
+
+## Database
+
+- Local SQLite database (via Node's built-in `node:sqlite`): `data/adnex-invoice.db` (auto-created and seeded with fictional demo data on first run; git-ignored).
 
 ## Run locally (Windows)
 

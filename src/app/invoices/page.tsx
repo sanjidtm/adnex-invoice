@@ -48,6 +48,8 @@ export default function InvoicesPage() {
   const [statusFilter, setStatusFilter] = useState<
     "All" | DerivedInvoiceStatus
   >("All");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const enrichedInvoices = useMemo(() => {
     return invoices.map((inv) => {
@@ -76,6 +78,8 @@ export default function InvoicesPage() {
       ) {
         return false;
       }
+      if (fromDate && invoice.invoiceDate < fromDate) return false;
+      if (toDate && invoice.invoiceDate > toDate) return false;
       if (!q) return true;
       return (
         invoice.invoiceNumber.toLowerCase().includes(q) ||
@@ -83,7 +87,7 @@ export default function InvoicesPage() {
         (customer?.name ?? "").toLowerCase().includes(q)
       );
     });
-  }, [enrichedInvoices, searchQuery, statusFilter]);
+  }, [enrichedInvoices, searchQuery, statusFilter, fromDate, toDate]);
 
   return (
     <div className="space-y-6">
@@ -124,6 +128,36 @@ export default function InvoicesPage() {
               aria-label="Search invoices"
               className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              aria-label="From date"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700"
+            />
+            <span className="text-xs text-slate-400">to</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              aria-label="To date"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700"
+            />
+            {(fromDate || toDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate("");
+                  setToDate("");
+                }}
+                className="text-xs font-medium text-blue-600 hover:underline"
+              >
+                Clear dates
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-medium">

@@ -66,7 +66,7 @@ export default function PaymentsPage() {
 
   const activeInvoiceId = selectedInvoiceId || duesList[0]?.invoice.id || "";
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
     setSuccessMsg("");
@@ -81,7 +81,7 @@ export default function PaymentsPage() {
       return;
     }
 
-    const res = addPayment({
+    const res = await addPayment({
       invoiceId: activeInvoiceId,
       paymentDate,
       amountInr: Math.round(amt * 100) / 100,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -56,6 +56,7 @@ function createEmptyLine(): InvoiceLineItem {
 export function QuoteForm({ mode, initialQuote }: QuoteFormProps) {
   const router = useRouter();
   const {
+    isLoaded,
     businessProfile,
     customers,
     items,
@@ -65,9 +66,16 @@ export function QuoteForm({ mode, initialQuote }: QuoteFormProps) {
   } = useDemoStore();
 
   const today = getTodayIso();
+  const [numberTouched, setNumberTouched] = useState(false);
   const [quoteNumber, setQuoteNumber] = useState<string>(
     initialQuote?.quoteNumber ?? getNextQuoteNumber()
   );
+  const nextSuggestedQuote = getNextQuoteNumber();
+  useEffect(() => {
+    if (mode === "create" && isLoaded && !numberTouched) {
+      setQuoteNumber(nextSuggestedQuote);
+    }
+  }, [mode, isLoaded, numberTouched, nextSuggestedQuote]);
   const [customerId, setCustomerId] = useState<string>(
     initialQuote?.customerId ?? ""
   );
@@ -150,7 +158,7 @@ export function QuoteForm({ mode, initialQuote }: QuoteFormProps) {
     );
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
@@ -212,11 +220,19 @@ export function QuoteForm({ mode, initialQuote }: QuoteFormProps) {
     };
 
     if (mode === "edit" && initialQuote) {
-      updateQuote(initialQuote.id, payload);
+      const res = await updateQuote(initialQuote.id, payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
       router.push(`/quotes/${initialQuote.id}`);
     } else {
-      const created = addQuote(payload);
-      router.push(`/quotes/${created.id}`);
+      const res = await addQuote(payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      router.push(`/quotes/${res.data.id}`);
     }
   };
 
@@ -292,7 +308,10 @@ export function QuoteForm({ mode, initialQuote }: QuoteFormProps) {
               id="qt-number"
               type="text"
               value={quoteNumber}
-              onChange={(e) => setQuoteNumber(e.target.value)}
+              onChange={(e) => {
+                setNumberTouched(true);
+                setQuoteNumber(e.target.value);
+              }}
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
           </div>

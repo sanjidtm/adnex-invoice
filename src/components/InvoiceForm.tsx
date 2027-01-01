@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -60,6 +60,7 @@ function createEmptyLine(): InvoiceLineItem {
 export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
   const router = useRouter();
   const {
+    isLoaded,
     businessProfile,
     customers,
     items,
@@ -69,9 +70,16 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
   } = useDemoStore();
 
   const today = getTodayIso();
+  const [numberTouched, setNumberTouched] = useState(false);
   const [invoiceNumber, setInvoiceNumber] = useState<string>(
     initialInvoice?.invoiceNumber ?? getNextInvoiceNumber()
   );
+  const nextSuggested = getNextInvoiceNumber();
+  useEffect(() => {
+    if (mode === "create" && isLoaded && !numberTouched) {
+      setInvoiceNumber(nextSuggested);
+    }
+  }, [mode, isLoaded, numberTouched, nextSuggested]);
   const [customerId, setCustomerId] = useState<string>(
     initialInvoice?.customerId ?? ""
   );
@@ -158,7 +166,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
     setLines((prev) => prev.filter((_, idx) => idx !== lineIndex));
   };
 
-  const validateAndSave = (targetStatus: InvoiceStatus) => {
+  const validateAndSave = async (targetStatus: InvoiceStatus) => {
     setError("");
 
     if (!customerId) {
@@ -232,11 +240,19 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
     };
 
     if (mode === "edit" && initialInvoice) {
-      updateInvoice(initialInvoice.id, payload);
+      const res = await updateInvoice(initialInvoice.id, payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
       router.push(`/invoices/${initialInvoice.id}`);
     } else {
-      const created = addInvoice(payload);
-      router.push(`/invoices/${created.id}`);
+      const res = await addInvoice(payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      router.push(`/invoices/${res.data.id}`);
     }
   };
 
@@ -336,6 +352,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               value={invoiceNumber}
               onChange={(e) => {
                 setError("");
+                setNumberTouched(true);
                 setInvoiceNumber(e.target.value);
               }}
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"

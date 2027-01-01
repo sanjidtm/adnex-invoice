@@ -34,14 +34,14 @@ export default function RecurringPage() {
     });
   }, [recurringTemplates, customers, businessProfile.state]);
 
-  const handleGenerate = (templateId: string) => {
+  const handleGenerate = async (templateId: string) => {
     setError("");
-    const res = generateInvoiceFromTemplate(templateId);
+    const res = await generateInvoiceFromTemplate(templateId);
     if (!res.ok) {
       setError(res.error);
       return;
     }
-    router.push(`/invoices/${res.invoice.id}`);
+    router.push(`/invoices/${res.data.id}`);
   };
 
   return (

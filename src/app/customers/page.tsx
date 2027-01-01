@@ -129,7 +129,7 @@ export default function CustomersPage() {
             New Demo Customer
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Stored in memory for this session only.
+            Saved locally in SQLite (data/adnex-invoice.db).
           </p>
 
           {formError && (

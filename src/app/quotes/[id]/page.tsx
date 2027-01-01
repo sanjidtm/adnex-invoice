@@ -71,14 +71,14 @@ export default function QuoteA4PreviewPage() {
 
   const canConvert = quote.status === "Sent" || quote.status === "Accepted";
 
-  const handleConvert = () => {
+  const handleConvert = async () => {
     setError("");
-    const res = convertQuoteToInvoice(quote.id);
+    const res = await convertQuoteToInvoice(quote.id);
     if (!res.ok) {
       setError(res.error);
       return;
     }
-    router.push(`/invoices/${res.invoice.id}`);
+    router.push(`/invoices/${res.data.id}`);
   };
 
   return (

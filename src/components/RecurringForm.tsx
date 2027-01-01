@@ -70,8 +70,8 @@ export function RecurringForm({ mode, initialTemplate }: RecurringFormProps) {
       ? initialTemplate.lines
       : [createEmptyLine()]
   );
-  const [notes, setNotes] = useState(initialTemplate?.notes ?? "");
-  const [terms, setTerms] = useState(
+  const [notes] = useState(initialTemplate?.notes ?? "");
+  const [terms] = useState(
     initialTemplate?.terms ?? businessProfile.invoiceTerms
   );
   const [error, setError] = useState("");
@@ -122,7 +122,7 @@ export function RecurringForm({ mode, initialTemplate }: RecurringFormProps) {
     );
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
@@ -171,9 +171,17 @@ export function RecurringForm({ mode, initialTemplate }: RecurringFormProps) {
     };
 
     if (mode === "edit" && initialTemplate) {
-      updateRecurringTemplate(initialTemplate.id, payload);
+      const res = await updateRecurringTemplate(initialTemplate.id, payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
     } else {
-      addRecurringTemplate(payload);
+      const res = await addRecurringTemplate(payload);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
     }
     router.push("/recurring");
   };

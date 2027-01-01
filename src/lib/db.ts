@@ -1,0 +1,1573 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  SEED_BUSINESS_PROFILE,
+  SEED_CREDIT_NOTES,
+  SEED_CUSTOMERS,
+  SEED_INVOICES,
+  SEED_ITEMS,
+  SEED_PAYMENTS,
+  SEED_QUOTES,
+  SEED_RECURRING_TEMPLATES,
+} from "@/data/demo-data";
+import {
+  advanceDateByFrequency,
+  computeInvoiceFinancials,
+  getTodayIso,
+  toPaise,
+} from "@/lib/gst";
+import {
+  BusinessProfile,
+  CreditNote,
+  Customer,
+  GstSlab,
+  Invoice,
+  InvoiceLineItem,
+  InvoiceStatus,
+  InvoiceTaxType,
+  ItemService,
+  Payment,
+  PaymentMode,
+  Quote,
+  QuoteStatus,
+  RecurringFrequency,
+  RecurringStatus,
+  RecurringTemplate,
+} from "@/types/invoice";
+
+export type DocCounterType = "invoice" | "quote" | "credit_note";
+
+export interface NumberingCounter {
+  docType: DocCounterType;
+  prefix: string;
+  nextNumber: number;
+}
+
+export interface PersistedState {
+  businessProfile: BusinessProfile;
+  customers: Customer[];
+  items: ItemService[];
+  invoices: Invoice[];
+  quotes: Quote[];
+  creditNotes: CreditNote[];
+  recurringTemplates: RecurringTemplate[];
+  payments: Payment[];
+  counters: Record<DocCounterType, NumberingCounter>;
+}
+
+const DB_DIR = path.join(process.cwd(), "data");
+const DB_PATH = path.join(DB_DIR, "adnex-invoice.db");
+
+declare global {
+  var __adnexSqliteDb: DatabaseSync | undefined;
+}
+
+function getDb(): DatabaseSync {
+  if (globalThis.__adnexSqliteDb) {
+    return globalThis.__adnexSqliteDb;
+  }
+  fs.mkdirSync(DB_DIR, { recursive: true });
+  const db = new DatabaseSync(DB_PATH);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  initSchemaAndSeed(db);
+  globalThis.__adnexSqliteDb = db;
+  return db;
+}
+
+function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
+  }
+}
+
+function initSchemaAndSeed(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS business_profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      business_name TEXT NOT NULL,
+      address TEXT NOT NULL,
+      state TEXT NOT NULL,
+      gstin TEXT NOT NULL,
+      bank_name TEXT NOT NULL,
+      account_name TEXT NOT NULL,
+      account_number TEXT NOT NULL,
+      ifsc_code TEXT NOT NULL,
+      branch TEXT NOT NULL,
+      upi_id TEXT NOT NULL,
+      invoice_terms TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS numbering_counters (
+      doc_type TEXT PRIMARY KEY,
+      prefix TEXT NOT NULL,
+      next_number INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS customers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      business_name TEXT NOT NULL,
+      state TEXT NOT NULL,
+      gstin TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      email TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS items (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      hsn_sac TEXT NOT NULL,
+      unit TEXT NOT NULL,
+      rate_inr REAL NOT NULL,
+      gst_slab INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS invoices (
+      id TEXT PRIMARY KEY,
+      invoice_number TEXT UNIQUE NOT NULL,
+      customer_id TEXT NOT NULL,
+      invoice_date TEXT NOT NULL,
+      due_date TEXT NOT NULL,
+      tax_type TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      terms TEXT NOT NULL,
+      status TEXT NOT NULL,
+      source_quote_id TEXT,
+      source_recurring_id TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS invoice_lines (
+      id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL,
+      item_id TEXT,
+      description TEXT NOT NULL,
+      hsn_sac TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      rate_inr REAL NOT NULL,
+      discount_inr REAL NOT NULL,
+      gst_slab INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS quotes (
+      id TEXT PRIMARY KEY,
+      quote_number TEXT UNIQUE NOT NULL,
+      customer_id TEXT NOT NULL,
+      quote_date TEXT NOT NULL,
+      valid_till TEXT NOT NULL,
+      tax_type TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      terms TEXT NOT NULL,
+      status TEXT NOT NULL,
+      converted_invoice_id TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS quote_lines (
+      id TEXT PRIMARY KEY,
+      quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL,
+      item_id TEXT,
+      description TEXT NOT NULL,
+      hsn_sac TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      rate_inr REAL NOT NULL,
+      discount_inr REAL NOT NULL,
+      gst_slab INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS credit_notes (
+      id TEXT PRIMARY KEY,
+      credit_note_number TEXT UNIQUE NOT NULL,
+      invoice_id TEXT NOT NULL,
+      credit_date TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      tax_type TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS credit_note_lines (
+      id TEXT PRIMARY KEY,
+      credit_note_id TEXT NOT NULL REFERENCES credit_notes(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL,
+      item_id TEXT,
+      description TEXT NOT NULL,
+      hsn_sac TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      rate_inr REAL NOT NULL,
+      discount_inr REAL NOT NULL,
+      gst_slab INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS recurring_templates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      frequency TEXT NOT NULL,
+      next_invoice_date TEXT NOT NULL,
+      tax_type TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      terms TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS recurring_lines (
+      id TEXT PRIMARY KEY,
+      template_id TEXT NOT NULL REFERENCES recurring_templates(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL,
+      item_id TEXT,
+      description TEXT NOT NULL,
+      hsn_sac TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      rate_inr REAL NOT NULL,
+      discount_inr REAL NOT NULL,
+      gst_slab INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS payments (
+      id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL,
+      payment_date TEXT NOT NULL,
+      amount_inr REAL NOT NULL,
+      mode TEXT NOT NULL,
+      note TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+
+  withTransaction(db, () => {
+    const row = db
+      .prepare("SELECT COUNT(*) AS count FROM business_profile")
+      .get() as { count: number };
+
+    if (row.count > 0) {
+      return;
+    }
+
+    db.prepare(
+      `INSERT INTO business_profile (
+        id, business_name, address, state, gstin, bank_name, account_name,
+        account_number, ifsc_code, branch, upi_id, invoice_terms
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      SEED_BUSINESS_PROFILE.businessName,
+      SEED_BUSINESS_PROFILE.address,
+      SEED_BUSINESS_PROFILE.state,
+      SEED_BUSINESS_PROFILE.gstin,
+      SEED_BUSINESS_PROFILE.bankName,
+      SEED_BUSINESS_PROFILE.accountName,
+      SEED_BUSINESS_PROFILE.accountNumber,
+      SEED_BUSINESS_PROFILE.ifscCode,
+      SEED_BUSINESS_PROFILE.branch,
+      SEED_BUSINESS_PROFILE.upiId,
+      SEED_BUSINESS_PROFILE.invoiceTerms
+    );
+
+    const insertCounter = db.prepare(
+      "INSERT INTO numbering_counters (doc_type, prefix, next_number) VALUES (?, ?, ?)"
+    );
+    insertCounter.run("invoice", "INV-", 2605);
+    insertCounter.run("quote", "QT-", 2604);
+    insertCounter.run("credit_note", "CN-", 2602);
+
+    const insertCustomer = db.prepare(
+      `INSERT INTO customers (id, name, business_name, state, gstin, phone, email, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    SEED_CUSTOMERS.forEach((c, idx) => {
+      insertCustomer.run(
+        c.id,
+        c.name,
+        c.businessName,
+        c.state,
+        c.gstin,
+        c.phone,
+        c.email ?? null,
+        `2026-12-01T00:00:${String(idx).padStart(2, "0")}.000Z`
+      );
+    });
+
+    const insertItem = db.prepare(
+      `INSERT INTO items (id, name, hsn_sac, unit, rate_inr, gst_slab, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    SEED_ITEMS.forEach((it, idx) => {
+      insertItem.run(
+        it.id,
+        it.name,
+        it.hsnSac,
+        it.unit,
+        it.rateInr,
+        it.gstSlab,
+        `2026-12-01T00:01:${String(idx).padStart(2, "0")}.000Z`
+      );
+    });
+
+    const insertInv = db.prepare(
+      `INSERT INTO invoices (
+        id, invoice_number, customer_id, invoice_date, due_date, tax_type,
+        notes, terms, status, source_quote_id, source_recurring_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insertInvLine = db.prepare(
+      `INSERT INTO invoice_lines (
+        id, invoice_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const inv of SEED_INVOICES) {
+      insertInv.run(
+        inv.id,
+        inv.invoiceNumber,
+        inv.customerId,
+        inv.invoiceDate,
+        inv.dueDate,
+        inv.taxType,
+        inv.notes,
+        inv.terms,
+        inv.status,
+        inv.sourceQuoteId ?? null,
+        inv.sourceRecurringId ?? null,
+        inv.createdAt
+      );
+      inv.lines.forEach((l, idx) => {
+        insertInvLine.run(
+          l.id,
+          inv.id,
+          idx,
+          l.itemId ?? null,
+          l.description,
+          l.hsnSac,
+          l.quantity,
+          l.unit,
+          l.rateInr,
+          l.discountInr,
+          l.gstSlab
+        );
+      });
+    }
+
+    const insertQuote = db.prepare(
+      `INSERT INTO quotes (
+        id, quote_number, customer_id, quote_date, valid_till, tax_type,
+        notes, terms, status, converted_invoice_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insertQuoteLine = db.prepare(
+      `INSERT INTO quote_lines (
+        id, quote_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const q of SEED_QUOTES) {
+      insertQuote.run(
+        q.id,
+        q.quoteNumber,
+        q.customerId,
+        q.quoteDate,
+        q.validTill,
+        q.taxType,
+        q.notes,
+        q.terms,
+        q.status,
+        q.convertedInvoiceId ?? null,
+        q.createdAt
+      );
+      q.lines.forEach((l, idx) => {
+        insertQuoteLine.run(
+          l.id,
+          q.id,
+          idx,
+          l.itemId ?? null,
+          l.description,
+          l.hsnSac,
+          l.quantity,
+          l.unit,
+          l.rateInr,
+          l.discountInr,
+          l.gstSlab
+        );
+      });
+    }
+
+    const insertCn = db.prepare(
+      `INSERT INTO credit_notes (
+        id, credit_note_number, invoice_id, credit_date, reason, tax_type,
+        notes, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insertCnLine = db.prepare(
+      `INSERT INTO credit_note_lines (
+        id, credit_note_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const cn of SEED_CREDIT_NOTES) {
+      insertCn.run(
+        cn.id,
+        cn.creditNoteNumber,
+        cn.invoiceId,
+        cn.creditDate,
+        cn.reason,
+        cn.taxType,
+        cn.notes,
+        cn.status,
+        cn.createdAt
+      );
+      cn.lines.forEach((l, idx) => {
+        insertCnLine.run(
+          l.id,
+          cn.id,
+          idx,
+          l.itemId ?? null,
+          l.description,
+          l.hsnSac,
+          l.quantity,
+          l.unit,
+          l.rateInr,
+          l.discountInr,
+          l.gstSlab
+        );
+      });
+    }
+
+    const insertRec = db.prepare(
+      `INSERT INTO recurring_templates (
+        id, name, customer_id, frequency, next_invoice_date, tax_type,
+        notes, terms, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insertRecLine = db.prepare(
+      `INSERT INTO recurring_lines (
+        id, template_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const tpl of SEED_RECURRING_TEMPLATES) {
+      insertRec.run(
+        tpl.id,
+        tpl.name,
+        tpl.customerId,
+        tpl.frequency,
+        tpl.nextInvoiceDate,
+        tpl.taxType,
+        tpl.notes,
+        tpl.terms,
+        tpl.status,
+        tpl.createdAt
+      );
+      tpl.lines.forEach((l, idx) => {
+        insertRecLine.run(
+          l.id,
+          tpl.id,
+          idx,
+          l.itemId ?? null,
+          l.description,
+          l.hsnSac,
+          l.quantity,
+          l.unit,
+          l.rateInr,
+          l.discountInr,
+          l.gstSlab
+        );
+      });
+    }
+
+    const insertPay = db.prepare(
+      `INSERT INTO payments (id, invoice_id, payment_date, amount_inr, mode, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const p of SEED_PAYMENTS) {
+      insertPay.run(
+        p.id,
+        p.invoiceId,
+        p.paymentDate,
+        p.amountInr,
+        p.mode,
+        p.note,
+        p.createdAt
+      );
+    }
+  });
+}
+
+function mapLineRow(r: Record<string, unknown>): InvoiceLineItem {
+  return {
+    id: String(r.id),
+    itemId: r.item_id ? String(r.item_id) : undefined,
+    description: String(r.description),
+    hsnSac: String(r.hsn_sac),
+    quantity: Number(r.quantity),
+    unit: String(r.unit),
+    rateInr: Number(r.rate_inr),
+    discountInr: Number(r.discount_inr),
+    gstSlab: Number(r.gst_slab) as GstSlab,
+  };
+}
+
+function groupLinesByParent(
+  rows: Array<Record<string, unknown>>,
+  parentKey: string
+): Map<string, InvoiceLineItem[]> {
+  const map = new Map<string, InvoiceLineItem[]>();
+  for (const r of rows) {
+    const key = String(r[parentKey]);
+    const list = map.get(key) ?? [];
+    list.push(mapLineRow(r));
+    map.set(key, list);
+  }
+  return map;
+}
+
+export function getFullState(): PersistedState {
+  const db = getDb();
+
+  const bpRow = db
+    .prepare("SELECT * FROM business_profile WHERE id = 1")
+    .get() as Record<string, unknown>;
+  const businessProfile: BusinessProfile = {
+    businessName: String(bpRow.business_name),
+    address: String(bpRow.address),
+    state: String(bpRow.state),
+    gstin: String(bpRow.gstin),
+    bankName: String(bpRow.bank_name),
+    accountName: String(bpRow.account_name),
+    accountNumber: String(bpRow.account_number),
+    ifscCode: String(bpRow.ifsc_code),
+    branch: String(bpRow.branch),
+    upiId: String(bpRow.upi_id),
+    invoiceTerms: String(bpRow.invoice_terms),
+  };
+
+  const counterRows = db
+    .prepare("SELECT * FROM numbering_counters")
+    .all() as Array<Record<string, unknown>>;
+  const counters = {} as Record<DocCounterType, NumberingCounter>;
+  for (const c of counterRows) {
+    const docType = String(c.doc_type) as DocCounterType;
+    counters[docType] = {
+      docType,
+      prefix: String(c.prefix),
+      nextNumber: Number(c.next_number),
+    };
+  }
+
+  const customers: Customer[] = (
+    db
+      .prepare("SELECT * FROM customers ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((c) => ({
+    id: String(c.id),
+    name: String(c.name),
+    businessName: String(c.business_name),
+    state: String(c.state),
+    gstin: String(c.gstin),
+    phone: String(c.phone),
+    email: c.email ? String(c.email) : undefined,
+  }));
+
+  const items: ItemService[] = (
+    db
+      .prepare("SELECT * FROM items ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((it) => ({
+    id: String(it.id),
+    name: String(it.name),
+    hsnSac: String(it.hsn_sac),
+    unit: String(it.unit),
+    rateInr: Number(it.rate_inr),
+    gstSlab: Number(it.gst_slab) as GstSlab,
+  }));
+
+  const invLineMap = groupLinesByParent(
+    db
+      .prepare("SELECT * FROM invoice_lines ORDER BY sort_order ASC")
+      .all() as Array<Record<string, unknown>>,
+    "invoice_id"
+  );
+  const invoices: Invoice[] = (
+    db
+      .prepare("SELECT * FROM invoices ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((inv) => ({
+    id: String(inv.id),
+    invoiceNumber: String(inv.invoice_number),
+    customerId: String(inv.customer_id),
+    invoiceDate: String(inv.invoice_date),
+    dueDate: String(inv.due_date),
+    taxType: String(inv.tax_type) as InvoiceTaxType,
+    lines: invLineMap.get(String(inv.id)) ?? [],
+    notes: String(inv.notes),
+    terms: String(inv.terms),
+    status: String(inv.status) as InvoiceStatus,
+    sourceQuoteId: inv.source_quote_id ? String(inv.source_quote_id) : undefined,
+    sourceRecurringId: inv.source_recurring_id
+      ? String(inv.source_recurring_id)
+      : undefined,
+    createdAt: String(inv.created_at),
+  }));
+
+  const qLineMap = groupLinesByParent(
+    db
+      .prepare("SELECT * FROM quote_lines ORDER BY sort_order ASC")
+      .all() as Array<Record<string, unknown>>,
+    "quote_id"
+  );
+  const quotes: Quote[] = (
+    db
+      .prepare("SELECT * FROM quotes ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((q) => ({
+    id: String(q.id),
+    quoteNumber: String(q.quote_number),
+    customerId: String(q.customer_id),
+    quoteDate: String(q.quote_date),
+    validTill: String(q.valid_till),
+    taxType: String(q.tax_type) as InvoiceTaxType,
+    lines: qLineMap.get(String(q.id)) ?? [],
+    notes: String(q.notes),
+    terms: String(q.terms),
+    status: String(q.status) as QuoteStatus,
+    convertedInvoiceId: q.converted_invoice_id
+      ? String(q.converted_invoice_id)
+      : undefined,
+    createdAt: String(q.created_at),
+  }));
+
+  const cnLineMap = groupLinesByParent(
+    db
+      .prepare("SELECT * FROM credit_note_lines ORDER BY sort_order ASC")
+      .all() as Array<Record<string, unknown>>,
+    "credit_note_id"
+  );
+  const creditNotes: CreditNote[] = (
+    db
+      .prepare("SELECT * FROM credit_notes ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((cn) => ({
+    id: String(cn.id),
+    creditNoteNumber: String(cn.credit_note_number),
+    invoiceId: String(cn.invoice_id),
+    creditDate: String(cn.credit_date),
+    reason: String(cn.reason),
+    taxType: String(cn.tax_type) as InvoiceTaxType,
+    lines: cnLineMap.get(String(cn.id)) ?? [],
+    notes: String(cn.notes),
+    status: String(cn.status) as "Draft" | "Issued",
+    createdAt: String(cn.created_at),
+  }));
+
+  const recLineMap = groupLinesByParent(
+    db
+      .prepare("SELECT * FROM recurring_lines ORDER BY sort_order ASC")
+      .all() as Array<Record<string, unknown>>,
+    "template_id"
+  );
+  const recurringTemplates: RecurringTemplate[] = (
+    db
+      .prepare("SELECT * FROM recurring_templates ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((tpl) => ({
+    id: String(tpl.id),
+    name: String(tpl.name),
+    customerId: String(tpl.customer_id),
+    frequency: String(tpl.frequency) as RecurringFrequency,
+    nextInvoiceDate: String(tpl.next_invoice_date),
+    taxType: String(tpl.tax_type) as InvoiceTaxType,
+    lines: recLineMap.get(String(tpl.id)) ?? [],
+    notes: String(tpl.notes),
+    terms: String(tpl.terms),
+    status: String(tpl.status) as RecurringStatus,
+    createdAt: String(tpl.created_at),
+  }));
+
+  const payments: Payment[] = (
+    db
+      .prepare("SELECT * FROM payments ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>
+  ).map((p) => ({
+    id: String(p.id),
+    invoiceId: String(p.invoice_id),
+    paymentDate: String(p.payment_date),
+    amountInr: Number(p.amount_inr),
+    mode: String(p.mode) as PaymentMode,
+    note: String(p.note),
+    createdAt: String(p.created_at),
+  }));
+
+  return {
+    businessProfile,
+    customers,
+    items,
+    invoices,
+    quotes,
+    creditNotes,
+    recurringTemplates,
+    payments,
+    counters,
+  };
+}
+
+function advanceCounterIfMatched(
+  db: DatabaseSync,
+  docType: DocCounterType,
+  usedNumber: string
+): void {
+  const counter = db
+    .prepare("SELECT prefix, next_number FROM numbering_counters WHERE doc_type = ?")
+    .get(docType) as { prefix: string; next_number: number } | undefined;
+  if (!counter) return;
+  const match = usedNumber.trim().match(/(\d+)$/);
+  if (!match) return;
+  const num = parseInt(match[1], 10);
+  if (Number.isFinite(num) && num >= counter.next_number) {
+    db.prepare(
+      "UPDATE numbering_counters SET next_number = ? WHERE doc_type = ?"
+    ).run(num + 1, docType);
+  }
+}
+
+export function dbUpdateBusinessProfile(profile: BusinessProfile): void {
+  const db = getDb();
+  db.prepare(
+    `UPDATE business_profile SET
+      business_name = ?, address = ?, state = ?, gstin = ?,
+      bank_name = ?, account_name = ?, account_number = ?, ifsc_code = ?,
+      branch = ?, upi_id = ?, invoice_terms = ?
+     WHERE id = 1`
+  ).run(
+    profile.businessName,
+    profile.address,
+    profile.state,
+    profile.gstin,
+    profile.bankName,
+    profile.accountName,
+    profile.accountNumber,
+    profile.ifscCode,
+    profile.branch,
+    profile.upiId,
+    profile.invoiceTerms
+  );
+}
+
+export function dbAddCustomer(customer: Omit<Customer, "id">): Customer {
+  const db = getDb();
+  const created: Customer = { ...customer, id: `cust-${Date.now()}` };
+  db.prepare(
+    `INSERT INTO customers (id, name, business_name, state, gstin, phone, email, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    created.id,
+    created.name,
+    created.businessName,
+    created.state,
+    created.gstin,
+    created.phone,
+    created.email ?? null,
+    new Date().toISOString()
+  );
+  return created;
+}
+
+export function dbAddItem(item: Omit<ItemService, "id">): ItemService {
+  const db = getDb();
+  const created: ItemService = { ...item, id: `item-${Date.now()}` };
+  db.prepare(
+    `INSERT INTO items (id, name, hsn_sac, unit, rate_inr, gst_slab, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    created.id,
+    created.name,
+    created.hsnSac,
+    created.unit,
+    created.rateInr,
+    created.gstSlab,
+    new Date().toISOString()
+  );
+  return created;
+}
+
+export function dbAddInvoice(
+  invoice: Omit<Invoice, "id" | "createdAt">
+): Invoice {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const dup = db
+      .prepare("SELECT id FROM invoices WHERE LOWER(invoice_number) = LOWER(?)")
+      .get(invoice.invoiceNumber.trim());
+    if (dup) {
+      throw new Error(
+        `Invoice number "${invoice.invoiceNumber.trim()}" already exists. Please use a unique number.`
+      );
+    }
+
+    const created: Invoice = {
+      ...invoice,
+      invoiceNumber: invoice.invoiceNumber.trim(),
+      id: `inv-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.prepare(
+      `INSERT INTO invoices (
+        id, invoice_number, customer_id, invoice_date, due_date, tax_type,
+        notes, terms, status, source_quote_id, source_recurring_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.invoiceNumber,
+      created.customerId,
+      created.invoiceDate,
+      created.dueDate,
+      created.taxType,
+      created.notes,
+      created.terms,
+      created.status,
+      created.sourceQuoteId ?? null,
+      created.sourceRecurringId ?? null,
+      created.createdAt
+    );
+
+    const insertLine = db.prepare(
+      `INSERT INTO invoice_lines (
+        id, invoice_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    created.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `line-${Date.now()}-${idx}`,
+        created.id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    advanceCounterIfMatched(db, "invoice", created.invoiceNumber);
+    return created;
+  });
+}
+
+export function dbUpdateInvoice(
+  id: string,
+  invoice: Omit<Invoice, "id" | "createdAt">
+): void {
+  const db = getDb();
+  withTransaction(db, () => {
+    const dup = db
+      .prepare(
+        "SELECT id FROM invoices WHERE LOWER(invoice_number) = LOWER(?) AND id != ?"
+      )
+      .get(invoice.invoiceNumber.trim(), id);
+    if (dup) {
+      throw new Error(
+        `Invoice number "${invoice.invoiceNumber.trim()}" already exists. Please use a unique number.`
+      );
+    }
+
+    db.prepare(
+      `UPDATE invoices SET
+        invoice_number = ?, customer_id = ?, invoice_date = ?, due_date = ?,
+        tax_type = ?, notes = ?, terms = ?, status = ?
+       WHERE id = ?`
+    ).run(
+      invoice.invoiceNumber.trim(),
+      invoice.customerId,
+      invoice.invoiceDate,
+      invoice.dueDate,
+      invoice.taxType,
+      invoice.notes,
+      invoice.terms,
+      invoice.status,
+      id
+    );
+
+    db.prepare("DELETE FROM invoice_lines WHERE invoice_id = ?").run(id);
+    const insertLine = db.prepare(
+      `INSERT INTO invoice_lines (
+        id, invoice_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    invoice.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `line-${Date.now()}-${idx}`,
+        id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    advanceCounterIfMatched(db, "invoice", invoice.invoiceNumber.trim());
+  });
+}
+
+export function dbMarkInvoiceAsSent(id: string): void {
+  const db = getDb();
+  db.prepare("UPDATE invoices SET status = 'Sent' WHERE id = ?").run(id);
+}
+
+export function dbAddQuote(quote: Omit<Quote, "id" | "createdAt">): Quote {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const dup = db
+      .prepare("SELECT id FROM quotes WHERE LOWER(quote_number) = LOWER(?)")
+      .get(quote.quoteNumber.trim());
+    if (dup) {
+      throw new Error(
+        `Quote number "${quote.quoteNumber.trim()}" already exists. Please use a unique number.`
+      );
+    }
+
+    const created: Quote = {
+      ...quote,
+      quoteNumber: quote.quoteNumber.trim(),
+      id: `qt-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.prepare(
+      `INSERT INTO quotes (
+        id, quote_number, customer_id, quote_date, valid_till, tax_type,
+        notes, terms, status, converted_invoice_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.quoteNumber,
+      created.customerId,
+      created.quoteDate,
+      created.validTill,
+      created.taxType,
+      created.notes,
+      created.terms,
+      created.status,
+      created.convertedInvoiceId ?? null,
+      created.createdAt
+    );
+
+    const insertLine = db.prepare(
+      `INSERT INTO quote_lines (
+        id, quote_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    created.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `qline-${Date.now()}-${idx}`,
+        created.id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    advanceCounterIfMatched(db, "quote", created.quoteNumber);
+    return created;
+  });
+}
+
+export function dbUpdateQuote(
+  id: string,
+  quote: Omit<Quote, "id" | "createdAt">
+): void {
+  const db = getDb();
+  withTransaction(db, () => {
+    const dup = db
+      .prepare(
+        "SELECT id FROM quotes WHERE LOWER(quote_number) = LOWER(?) AND id != ?"
+      )
+      .get(quote.quoteNumber.trim(), id);
+    if (dup) {
+      throw new Error(
+        `Quote number "${quote.quoteNumber.trim()}" already exists. Please use a unique number.`
+      );
+    }
+
+    db.prepare(
+      `UPDATE quotes SET
+        quote_number = ?, customer_id = ?, quote_date = ?, valid_till = ?,
+        tax_type = ?, notes = ?, terms = ?, status = ?
+       WHERE id = ?`
+    ).run(
+      quote.quoteNumber.trim(),
+      quote.customerId,
+      quote.quoteDate,
+      quote.validTill,
+      quote.taxType,
+      quote.notes,
+      quote.terms,
+      quote.status,
+      id
+    );
+
+    db.prepare("DELETE FROM quote_lines WHERE quote_id = ?").run(id);
+    const insertLine = db.prepare(
+      `INSERT INTO quote_lines (
+        id, quote_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    quote.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `qline-${Date.now()}-${idx}`,
+        id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    advanceCounterIfMatched(db, "quote", quote.quoteNumber.trim());
+  });
+}
+
+export function dbConvertQuoteToInvoice(quoteId: string): Invoice {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const qRow = db
+      .prepare("SELECT * FROM quotes WHERE id = ?")
+      .get(quoteId) as Record<string, unknown> | undefined;
+    if (!qRow) throw new Error("Quote not found.");
+    if (String(qRow.status) === "Converted" || qRow.converted_invoice_id) {
+      throw new Error("This quote has already been converted.");
+    }
+    if (String(qRow.status) !== "Sent" && String(qRow.status) !== "Accepted") {
+      throw new Error(
+        "Only Sent or Accepted quotes can be converted to an invoice."
+      );
+    }
+
+    const qLines = (
+      db
+        .prepare("SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY sort_order ASC")
+        .all(quoteId) as Array<Record<string, unknown>>
+    ).map(mapLineRow);
+
+    const counter = db
+      .prepare("SELECT prefix, next_number FROM numbering_counters WHERE doc_type = 'invoice'")
+      .get() as { prefix: string; next_number: number };
+    const invoiceNumber = `${counter.prefix}${counter.next_number}`;
+    const today = getTodayIso();
+    const dueDate = advanceDateByFrequency(today, "Monthly");
+    const created: Invoice = {
+      id: `inv-${Date.now()}`,
+      invoiceNumber,
+      customerId: String(qRow.customer_id),
+      invoiceDate: today,
+      dueDate,
+      taxType: String(qRow.tax_type) as InvoiceTaxType,
+      lines: qLines.map((l, idx) => ({
+        ...l,
+        id: `line-${Date.now()}-${idx}`,
+      })),
+      notes: String(qRow.notes),
+      terms: String(qRow.terms),
+      status: "Draft",
+      sourceQuoteId: quoteId,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.prepare(
+      `INSERT INTO invoices (
+        id, invoice_number, customer_id, invoice_date, due_date, tax_type,
+        notes, terms, status, source_quote_id, source_recurring_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.invoiceNumber,
+      created.customerId,
+      created.invoiceDate,
+      created.dueDate,
+      created.taxType,
+      created.notes,
+      created.terms,
+      created.status,
+      created.sourceQuoteId ?? null,
+      null,
+      created.createdAt
+    );
+
+    const insertLine = db.prepare(
+      `INSERT INTO invoice_lines (
+        id, invoice_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    created.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id,
+        created.id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    db.prepare(
+      "UPDATE numbering_counters SET next_number = ? WHERE doc_type = 'invoice'"
+    ).run(counter.next_number + 1);
+
+    db.prepare(
+      "UPDATE quotes SET status = 'Converted', converted_invoice_id = ? WHERE id = ?"
+    ).run(created.id, quoteId);
+
+    return created;
+  });
+}
+
+export function dbAddCreditNote(
+  cn: Omit<CreditNote, "id" | "createdAt">
+): CreditNote {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const dup = db
+      .prepare(
+        "SELECT id FROM credit_notes WHERE LOWER(credit_note_number) = LOWER(?)"
+      )
+      .get(cn.creditNoteNumber.trim());
+    if (dup) {
+      throw new Error(
+        `Credit note number "${cn.creditNoteNumber.trim()}" already exists.`
+      );
+    }
+
+    const created: CreditNote = {
+      ...cn,
+      creditNoteNumber: cn.creditNoteNumber.trim(),
+      id: `cn-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.prepare(
+      `INSERT INTO credit_notes (
+        id, credit_note_number, invoice_id, credit_date, reason, tax_type,
+        notes, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.creditNoteNumber,
+      created.invoiceId,
+      created.creditDate,
+      created.reason,
+      created.taxType,
+      created.notes,
+      created.status,
+      created.createdAt
+    );
+
+    const insertLine = db.prepare(
+      `INSERT INTO credit_note_lines (
+        id, credit_note_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    created.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `cnline-${Date.now()}-${idx}`,
+        created.id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    advanceCounterIfMatched(db, "credit_note", created.creditNoteNumber);
+    return created;
+  });
+}
+
+export function dbUpdateCreditNote(
+  id: string,
+  cn: Omit<CreditNote, "id" | "createdAt">
+): void {
+  const db = getDb();
+  withTransaction(db, () => {
+    const dup = db
+      .prepare(
+        "SELECT id FROM credit_notes WHERE LOWER(credit_note_number) = LOWER(?) AND id != ?"
+      )
+      .get(cn.creditNoteNumber.trim(), id);
+    if (dup) {
+      throw new Error(
+        `Credit note number "${cn.creditNoteNumber.trim()}" already exists.`
+      );
+    }
+
+    db.prepare(
+      `UPDATE credit_notes SET
+        credit_note_number = ?, invoice_id = ?, credit_date = ?, reason = ?,
+        tax_type = ?, notes = ?, status = ?
+       WHERE id = ?`
+    ).run(
+      cn.creditNoteNumber.trim(),
+      cn.invoiceId,
+      cn.creditDate,
+      cn.reason,
+      cn.taxType,
+      cn.notes,
+      cn.status,
+      id
+    );
+
+    db.prepare("DELETE FROM credit_note_lines WHERE credit_note_id = ?").run(
+      id
+    );
+    const insertLine = db.prepare(
+      `INSERT INTO credit_note_lines (
+        id, credit_note_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    cn.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `cnline-${Date.now()}-${idx}`,
+        id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    advanceCounterIfMatched(db, "credit_note", cn.creditNoteNumber.trim());
+  });
+}
+
+export function dbIssueCreditNote(id: string): void {
+  const db = getDb();
+  db.prepare("UPDATE credit_notes SET status = 'Issued' WHERE id = ?").run(id);
+}
+
+export function dbAddRecurringTemplate(
+  tpl: Omit<RecurringTemplate, "id" | "createdAt">
+): RecurringTemplate {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const created: RecurringTemplate = {
+      ...tpl,
+      id: `rec-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+    db.prepare(
+      `INSERT INTO recurring_templates (
+        id, name, customer_id, frequency, next_invoice_date, tax_type,
+        notes, terms, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.name,
+      created.customerId,
+      created.frequency,
+      created.nextInvoiceDate,
+      created.taxType,
+      created.notes,
+      created.terms,
+      created.status,
+      created.createdAt
+    );
+
+    const insertLine = db.prepare(
+      `INSERT INTO recurring_lines (
+        id, template_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    created.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `recline-${Date.now()}-${idx}`,
+        created.id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    return created;
+  });
+}
+
+export function dbUpdateRecurringTemplate(
+  id: string,
+  tpl: Omit<RecurringTemplate, "id" | "createdAt">
+): void {
+  const db = getDb();
+  withTransaction(db, () => {
+    db.prepare(
+      `UPDATE recurring_templates SET
+        name = ?, customer_id = ?, frequency = ?, next_invoice_date = ?,
+        tax_type = ?, notes = ?, terms = ?, status = ?
+       WHERE id = ?`
+    ).run(
+      tpl.name,
+      tpl.customerId,
+      tpl.frequency,
+      tpl.nextInvoiceDate,
+      tpl.taxType,
+      tpl.notes,
+      tpl.terms,
+      tpl.status,
+      id
+    );
+
+    db.prepare("DELETE FROM recurring_lines WHERE template_id = ?").run(id);
+    const insertLine = db.prepare(
+      `INSERT INTO recurring_lines (
+        id, template_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    tpl.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id || `recline-${Date.now()}-${idx}`,
+        id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+  });
+}
+
+export function dbGenerateInvoiceFromTemplate(templateId: string): Invoice {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const tRow = db
+      .prepare("SELECT * FROM recurring_templates WHERE id = ?")
+      .get(templateId) as Record<string, unknown> | undefined;
+    if (!tRow) throw new Error("Recurring template not found.");
+    if (String(tRow.status) !== "Active") {
+      throw new Error("Only Active templates can generate invoices.");
+    }
+
+    const tLines = (
+      db
+        .prepare("SELECT * FROM recurring_lines WHERE template_id = ? ORDER BY sort_order ASC")
+        .all(templateId) as Array<Record<string, unknown>>
+    ).map(mapLineRow);
+
+    const counter = db
+      .prepare("SELECT prefix, next_number FROM numbering_counters WHERE doc_type = 'invoice'")
+      .get() as { prefix: string; next_number: number };
+    const invoiceNumber = `${counter.prefix}${counter.next_number}`;
+    const invoiceDate = String(tRow.next_invoice_date) || getTodayIso();
+    const dueObj = new Date(`${invoiceDate}T00:00:00`);
+    dueObj.setDate(dueObj.getDate() + 15);
+    const dueDate = `${dueObj.getFullYear()}-${String(
+      dueObj.getMonth() + 1
+    ).padStart(2, "0")}-${String(dueObj.getDate()).padStart(2, "0")}`;
+
+    const created: Invoice = {
+      id: `inv-${Date.now()}`,
+      invoiceNumber,
+      customerId: String(tRow.customer_id),
+      invoiceDate,
+      dueDate,
+      taxType: String(tRow.tax_type) as InvoiceTaxType,
+      lines: tLines.map((l, idx) => ({
+        ...l,
+        id: `line-${Date.now()}-${idx}`,
+      })),
+      notes: String(tRow.notes),
+      terms: String(tRow.terms),
+      status: "Draft",
+      sourceRecurringId: templateId,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.prepare(
+      `INSERT INTO invoices (
+        id, invoice_number, customer_id, invoice_date, due_date, tax_type,
+        notes, terms, status, source_quote_id, source_recurring_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.invoiceNumber,
+      created.customerId,
+      created.invoiceDate,
+      created.dueDate,
+      created.taxType,
+      created.notes,
+      created.terms,
+      created.status,
+      null,
+      created.sourceRecurringId ?? null,
+      created.createdAt
+    );
+
+    const insertLine = db.prepare(
+      `INSERT INTO invoice_lines (
+        id, invoice_id, sort_order, item_id, description, hsn_sac,
+        quantity, unit, rate_inr, discount_inr, gst_slab
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    created.lines.forEach((l, idx) => {
+      insertLine.run(
+        l.id,
+        created.id,
+        idx,
+        l.itemId ?? null,
+        l.description,
+        l.hsnSac,
+        l.quantity,
+        l.unit,
+        l.rateInr,
+        l.discountInr,
+        l.gstSlab
+      );
+    });
+
+    db.prepare(
+      "UPDATE numbering_counters SET next_number = ? WHERE doc_type = 'invoice'"
+    ).run(counter.next_number + 1);
+
+    const nextDate = advanceDateByFrequency(
+      invoiceDate,
+      String(tRow.frequency) as RecurringFrequency
+    );
+    db.prepare(
+      "UPDATE recurring_templates SET next_invoice_date = ? WHERE id = ?"
+    ).run(nextDate, templateId);
+
+    return created;
+  });
+}
+
+export function dbAddPayment(
+  payment: Omit<Payment, "id" | "createdAt">
+): Payment {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const state = getFullState();
+    const inv = state.invoices.find((i) => i.id === payment.invoiceId);
+    if (!inv) throw new Error("Invoice not found.");
+    if (inv.status === "Draft") {
+      throw new Error(
+        "Cannot record payment against a Draft invoice. Mark it Sent first."
+      );
+    }
+
+    const amountPaise = toPaise(payment.amountInr);
+    if (!Number.isFinite(payment.amountInr) || amountPaise <= 0) {
+      throw new Error("Payment amount must be greater than zero.");
+    }
+
+    const customer = state.customers.find((c) => c.id === inv.customerId);
+    const fin = computeInvoiceFinancials({
+      invoice: inv,
+      businessState: state.businessProfile.state,
+      customerState: customer?.state ?? state.businessProfile.state,
+      creditNotes: state.creditNotes,
+      payments: state.payments,
+    });
+
+    if (amountPaise > fin.balanceDuePaise) {
+      throw new Error(
+        `Payment exceeds current balance due (₹${(
+          fin.balanceDuePaise / 100
+        ).toFixed(2)}).`
+      );
+    }
+
+    const created: Payment = {
+      ...payment,
+      id: `pay-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+    db.prepare(
+      `INSERT INTO payments (id, invoice_id, payment_date, amount_inr, mode, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      created.id,
+      created.invoiceId,
+      created.paymentDate,
+      created.amountInr,
+      created.mode,
+      created.note,
+      created.createdAt
+    );
+
+    return created;
+  });
+}
+
+export function dbDeletePayment(paymentId: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM payments WHERE id = ?").run(paymentId);
+}

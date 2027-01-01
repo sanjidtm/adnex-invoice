@@ -354,11 +354,11 @@ export default function DashboardPage() {
           </div>
 
           <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-xs text-blue-900">
-            <p className="font-semibold">Milestone 3 Scope</p>
+            <p className="font-semibold">Milestone 4 Scope</p>
             <p className="mt-1 leading-relaxed text-blue-800">
-              Includes Quotes (with Convert to Invoice), Credit Notes, Recurring
-              Templates, Payments &amp; Dues tracking, and WhatsApp/Email share
-              helpers. All data remains in session memory.
+              All data is persisted locally in SQLite (data/adnex-invoice.db)
+              with unique document numbering, Reports, CSV/Excel exports, and
+              GSTR-1 / GSTR-3B helpers.
             </p>
           </div>
         </section>

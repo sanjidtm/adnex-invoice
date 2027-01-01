@@ -1,0 +1,1344 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  BarChart3,
+  Download,
+  FileSpreadsheet,
+  AlertTriangle,
+  CheckCircle2,
+} from "lucide-react";
+import { useDemoStore } from "@/context/DemoStoreContext";
+import { GST_SLABS } from "@/data/demo-data";
+import {
+  calculateInvoiceTotals,
+  computeInvoiceFinancials,
+  formatDisplayDate,
+  formatInrFromPaise,
+  getTodayIso,
+} from "@/lib/gst";
+import { downloadCsv, downloadXlsx } from "@/lib/exports";
+import { PaymentMode } from "@/types/invoice";
+
+type PeriodPreset = "current_month" | "all_time" | "custom";
+
+function getMonthBounds(ym: string): { from: string; to: string } {
+  const [yStr, mStr] = ym.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const lastDay = new Date(y, m, 0).getDate();
+  return {
+    from: `${yStr}-${mStr}-01`,
+    to: `${yStr}-${mStr}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+export default function ReportsPage() {
+  const {
+    businessProfile,
+    customers,
+    invoices,
+    creditNotes,
+    payments,
+  } = useDemoStore();
+
+  const today = getTodayIso();
+  const currentYm = today.slice(0, 7);
+  const currentBounds = getMonthBounds(currentYm);
+
+  const [preset, setPreset] = useState<PeriodPreset>("current_month");
+  const [fromDate, setFromDate] = useState<string>(currentBounds.from);
+  const [toDate, setToDate] = useState<string>(currentBounds.to);
+  const [gstrMonth, setGstrMonth] = useState<string>(currentYm);
+
+  const handlePresetChange = (next: PeriodPreset) => {
+    setPreset(next);
+    if (next === "current_month") {
+      setFromDate(currentBounds.from);
+      setToDate(currentBounds.to);
+    } else if (next === "all_time") {
+      setFromDate("");
+      setToDate("");
+    }
+  };
+
+  // Sent+ invoices in selected period
+  const activeInvoicesInPeriod = useMemo(() => {
+    return invoices
+      .filter((inv) => inv.status !== "Draft")
+      .filter((inv) => {
+        if (fromDate && inv.invoiceDate < fromDate) return false;
+        if (toDate && inv.invoiceDate > toDate) return false;
+        return true;
+      })
+      .map((inv) => {
+        const customer = customers.find((c) => c.id === inv.customerId);
+        const financials = computeInvoiceFinancials({
+          invoice: inv,
+          businessState: businessProfile.state,
+          customerState: customer?.state ?? businessProfile.state,
+          creditNotes,
+          payments,
+        });
+        return { invoice: inv, customer, financials };
+      });
+  }, [
+    invoices,
+    customers,
+    businessProfile.state,
+    creditNotes,
+    payments,
+    fromDate,
+    toDate,
+  ]);
+
+  // Sales Summary (reconciles with Dashboard for All Time)
+  const salesSummary = useMemo(() => {
+    const totalInvoicedPaise = activeInvoicesInPeriod.reduce(
+      (sum, entry) => sum + entry.financials.totals.grandTotalPaise,
+      0
+    );
+    const totalCreditsPaise = activeInvoicesInPeriod.reduce(
+      (sum, entry) => sum + entry.financials.issuedCreditsPaise,
+      0
+    );
+    const totalReceivedPaise = activeInvoicesInPeriod.reduce(
+      (sum, entry) => sum + entry.financials.paymentsReceivedPaise,
+      0
+    );
+    const totalDuePaise = activeInvoicesInPeriod.reduce(
+      (sum, entry) => sum + entry.financials.balanceDuePaise,
+      0
+    );
+    return {
+      totalInvoicedPaise,
+      totalCreditsPaise,
+      totalReceivedPaise,
+      totalDuePaise,
+      reconciles:
+        totalInvoicedPaise - totalCreditsPaise - totalReceivedPaise ===
+        totalDuePaise,
+    };
+  }, [activeInvoicesInPeriod]);
+
+  // Tax Summary grouped by GST slab
+  const taxBySlab = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        slab: number;
+        taxablePaise: number;
+        cgstPaise: number;
+        sgstPaise: number;
+        igstPaise: number;
+        totalTaxPaise: number;
+      }
+    >();
+    for (const s of GST_SLABS) {
+      map.set(s, {
+        slab: s,
+        taxablePaise: 0,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        totalTaxPaise: 0,
+      });
+    }
+    for (const { financials } of activeInvoicesInPeriod) {
+      for (const line of financials.totals.lines) {
+        const bucket = map.get(line.gstSlab) ?? {
+          slab: line.gstSlab,
+          taxablePaise: 0,
+          cgstPaise: 0,
+          sgstPaise: 0,
+          igstPaise: 0,
+          totalTaxPaise: 0,
+        };
+        bucket.taxablePaise += line.taxablePaise;
+        bucket.cgstPaise += line.cgstPaise;
+        bucket.sgstPaise += line.sgstPaise;
+        bucket.igstPaise += line.igstPaise;
+        bucket.totalTaxPaise += line.taxPaise;
+        map.set(line.gstSlab, bucket);
+      }
+    }
+    return Array.from(map.values());
+  }, [activeInvoicesInPeriod]);
+
+  const taxTotals = useMemo(() => {
+    return taxBySlab.reduce(
+      (acc, row) => ({
+        taxablePaise: acc.taxablePaise + row.taxablePaise,
+        cgstPaise: acc.cgstPaise + row.cgstPaise,
+        sgstPaise: acc.sgstPaise + row.sgstPaise,
+        igstPaise: acc.igstPaise + row.igstPaise,
+        totalTaxPaise: acc.totalTaxPaise + row.totalTaxPaise,
+      }),
+      {
+        taxablePaise: 0,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        totalTaxPaise: 0,
+      }
+    );
+  }, [taxBySlab]);
+
+  // Receivables Ageing (all open sent+ invoices in period)
+  const ageingBuckets = useMemo(() => {
+    const buckets = {
+      notDue: 0,
+      days1to30: 0,
+      days31to60: 0,
+      days60Plus: 0,
+    };
+    for (const { financials } of activeInvoicesInPeriod) {
+      if (financials.balanceDuePaise <= 0) continue;
+      const d = financials.daysOverdue;
+      if (d <= 0) buckets.notDue += financials.balanceDuePaise;
+      else if (d <= 30) buckets.days1to30 += financials.balanceDuePaise;
+      else if (d <= 60) buckets.days31to60 += financials.balanceDuePaise;
+      else buckets.days60Plus += financials.balanceDuePaise;
+    }
+    return buckets;
+  }, [activeInvoicesInPeriod]);
+
+  // Payments in selected period
+  const paymentsInPeriod = useMemo(() => {
+    return payments.filter((p) => {
+      if (fromDate && p.paymentDate < fromDate) return false;
+      if (toDate && p.paymentDate > toDate) return false;
+      return true;
+    });
+  }, [payments, fromDate, toDate]);
+
+  const paymentsByMode = useMemo(() => {
+    const modes: PaymentMode[] = ["Cash", "UPI", "Bank Transfer", "Cheque"];
+    return modes.map((mode) => {
+      const totalPaise = paymentsInPeriod
+        .filter((p) => p.mode === mode)
+        .reduce((sum, p) => sum + Math.round(p.amountInr * 100), 0);
+      return { mode, totalPaise };
+    });
+  }, [paymentsInPeriod]);
+
+  // Top Customers & Top Items
+  const topCustomers = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; businessName: string; totalPaise: number; count: number }
+    >();
+    for (const { invoice, customer, financials } of activeInvoicesInPeriod) {
+      const existing = map.get(invoice.customerId) ?? {
+        name: customer?.name ?? "—",
+        businessName: customer?.businessName ?? "Unknown",
+        totalPaise: 0,
+        count: 0,
+      };
+      existing.totalPaise += financials.totals.grandTotalPaise;
+      existing.count += 1;
+      map.set(invoice.customerId, existing);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.totalPaise - a.totalPaise)
+      .slice(0, 5);
+  }, [activeInvoicesInPeriod]);
+
+  const topItems = useMemo(() => {
+    const map = new Map<
+      string,
+      { description: string; hsnSac: string; totalPaise: number; qty: number }
+    >();
+    for (const { financials } of activeInvoicesInPeriod) {
+      for (const line of financials.totals.lines) {
+        const key = `${line.description}||${line.hsnSac}`;
+        const existing = map.get(key) ?? {
+          description: line.description,
+          hsnSac: line.hsnSac,
+          totalPaise: 0,
+          qty: 0,
+        };
+        existing.totalPaise += line.lineTotalPaise;
+        existing.qty += line.quantity;
+        map.set(key, existing);
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.totalPaise - a.totalPaise)
+      .slice(0, 5);
+  }, [activeInvoicesInPeriod]);
+
+  // Export Handlers
+  const periodLabel =
+    preset === "all_time"
+      ? "all-time"
+      : `${fromDate || "start"}_to_${toDate || "end"}`;
+
+  const handleExportInvoices = (fmt: "csv" | "xlsx") => {
+    const headers = [
+      "Invoice Number",
+      "Invoice Date",
+      "Due Date",
+      "Customer",
+      "Customer GSTIN",
+      "State",
+      "Status",
+      "Taxable (INR)",
+      "CGST (INR)",
+      "SGST (INR)",
+      "IGST (INR)",
+      "Grand Total (INR)",
+      "Credits (INR)",
+      "Received (INR)",
+      "Balance Due (INR)",
+    ];
+    const rows = activeInvoicesInPeriod.map(
+      ({ invoice, customer, financials }) => [
+        invoice.invoiceNumber,
+        invoice.invoiceDate,
+        invoice.dueDate,
+        customer?.businessName ?? "Unknown",
+        customer?.gstin || "—",
+        customer?.state ?? "—",
+        financials.derivedStatus,
+        Number((financials.totals.taxableTotalPaise / 100).toFixed(2)),
+        Number((financials.totals.cgstTotalPaise / 100).toFixed(2)),
+        Number((financials.totals.sgstTotalPaise / 100).toFixed(2)),
+        Number((financials.totals.igstTotalPaise / 100).toFixed(2)),
+        Number((financials.totals.grandTotalPaise / 100).toFixed(2)),
+        Number((financials.issuedCreditsPaise / 100).toFixed(2)),
+        Number((financials.paymentsReceivedPaise / 100).toFixed(2)),
+        Number((financials.balanceDuePaise / 100).toFixed(2)),
+      ]
+    );
+    if (fmt === "csv") {
+      downloadCsv(`adnex-invoices-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-invoices-${periodLabel}.xlsx`,
+        "Invoices",
+        headers,
+        rows
+      );
+    }
+  };
+
+  const handleExportPayments = (fmt: "csv" | "xlsx") => {
+    const headers = [
+      "Payment Date",
+      "Invoice Number",
+      "Customer",
+      "Mode",
+      "Amount (INR)",
+      "Note",
+    ];
+    const rows = paymentsInPeriod.map((p) => {
+      const inv = invoices.find((i) => i.id === p.invoiceId);
+      const cust = inv
+        ? customers.find((c) => c.id === inv.customerId)
+        : undefined;
+      return [
+        p.paymentDate,
+        inv?.invoiceNumber ?? "—",
+        cust?.businessName ?? "—",
+        p.mode,
+        Number(p.amountInr.toFixed(2)),
+        p.note,
+      ];
+    });
+    if (fmt === "csv") {
+      downloadCsv(`adnex-payments-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-payments-${periodLabel}.xlsx`,
+        "Payments",
+        headers,
+        rows
+      );
+    }
+  };
+
+  const handleExportTaxSummary = (fmt: "csv" | "xlsx") => {
+    const headers = [
+      "GST Slab (%)",
+      "Taxable (INR)",
+      "CGST (INR)",
+      "SGST (INR)",
+      "IGST (INR)",
+      "Total Tax (INR)",
+    ];
+    const rows = taxBySlab.map((r) => [
+      `${r.slab}%`,
+      Number((r.taxablePaise / 100).toFixed(2)),
+      Number((r.cgstPaise / 100).toFixed(2)),
+      Number((r.sgstPaise / 100).toFixed(2)),
+      Number((r.igstPaise / 100).toFixed(2)),
+      Number((r.totalTaxPaise / 100).toFixed(2)),
+    ]);
+    rows.push([
+      "Total",
+      Number((taxTotals.taxablePaise / 100).toFixed(2)),
+      Number((taxTotals.cgstPaise / 100).toFixed(2)),
+      Number((taxTotals.sgstPaise / 100).toFixed(2)),
+      Number((taxTotals.igstPaise / 100).toFixed(2)),
+      Number((taxTotals.totalTaxPaise / 100).toFixed(2)),
+    ]);
+    if (fmt === "csv") {
+      downloadCsv(`adnex-tax-summary-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-tax-summary-${periodLabel}.xlsx`,
+        "Tax Summary",
+        headers,
+        rows
+      );
+    }
+  };
+
+  // GSTR-1 & GSTR-3B Helper Data for selected gstrMonth (YYYY-MM)
+  const gstrData = useMemo(() => {
+    const monthBounds = getMonthBounds(gstrMonth);
+    const monthInvoices = invoices
+      .filter(
+        (inv) =>
+          inv.status !== "Draft" &&
+          inv.invoiceDate >= monthBounds.from &&
+          inv.invoiceDate <= monthBounds.to
+      )
+      .map((inv) => {
+        const customer = customers.find((c) => c.id === inv.customerId);
+        const totals = calculateInvoiceTotals({
+          lines: inv.lines,
+          businessState: businessProfile.state,
+          customerState: customer?.state ?? businessProfile.state,
+          taxType: inv.taxType,
+        });
+        return { invoice: inv, customer, totals };
+      });
+
+    const b2b = monthInvoices.filter((e) => Boolean(e.customer?.gstin?.trim()));
+    const b2c = monthInvoices.filter((e) => !e.customer?.gstin?.trim());
+
+    const b2cSummary = b2c.reduce(
+      (acc, e) => ({
+        count: acc.count + 1,
+        taxablePaise: acc.taxablePaise + e.totals.taxableTotalPaise,
+        cgstPaise: acc.cgstPaise + e.totals.cgstTotalPaise,
+        sgstPaise: acc.sgstPaise + e.totals.sgstTotalPaise,
+        igstPaise: acc.igstPaise + e.totals.igstTotalPaise,
+        totalPaise: acc.totalPaise + e.totals.grandTotalPaise,
+      }),
+      {
+        count: 0,
+        taxablePaise: 0,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        totalPaise: 0,
+      }
+    );
+
+    const monthCredits = creditNotes
+      .filter(
+        (cn) =>
+          cn.status === "Issued" &&
+          cn.creditDate >= monthBounds.from &&
+          cn.creditDate <= monthBounds.to
+      )
+      .map((cn) => {
+        const inv = invoices.find((i) => i.id === cn.invoiceId);
+        const cust = inv
+          ? customers.find((c) => c.id === inv.customerId)
+          : undefined;
+        const totals = calculateInvoiceTotals({
+          lines: cn.lines,
+          businessState: businessProfile.state,
+          customerState: cust?.state ?? businessProfile.state,
+          taxType: cn.taxType,
+        });
+        return { cn, inv, cust, totals };
+      });
+
+    const hsnMap = new Map<
+      string,
+      {
+        hsnSac: string;
+        description: string;
+        qty: number;
+        taxablePaise: number;
+        cgstPaise: number;
+        sgstPaise: number;
+        igstPaise: number;
+      }
+    >();
+    for (const { totals } of monthInvoices) {
+      for (const l of totals.lines) {
+        const key = l.hsnSac || "UNSPECIFIED";
+        const cur = hsnMap.get(key) ?? {
+          hsnSac: key,
+          description: l.description,
+          qty: 0,
+          taxablePaise: 0,
+          cgstPaise: 0,
+          sgstPaise: 0,
+          igstPaise: 0,
+        };
+        cur.qty += l.quantity;
+        cur.taxablePaise += l.taxablePaise;
+        cur.cgstPaise += l.cgstPaise;
+        cur.sgstPaise += l.sgstPaise;
+        cur.igstPaise += l.igstPaise;
+        hsnMap.set(key, cur);
+      }
+    }
+
+    const outward = monthInvoices.reduce(
+      (acc, e) => ({
+        taxablePaise: acc.taxablePaise + e.totals.taxableTotalPaise,
+        cgstPaise: acc.cgstPaise + e.totals.cgstTotalPaise,
+        sgstPaise: acc.sgstPaise + e.totals.sgstTotalPaise,
+        igstPaise: acc.igstPaise + e.totals.igstTotalPaise,
+      }),
+      { taxablePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0 }
+    );
+
+    const creditAdj = monthCredits.reduce(
+      (acc, e) => ({
+        taxablePaise: acc.taxablePaise + e.totals.taxableTotalPaise,
+        cgstPaise: acc.cgstPaise + e.totals.cgstTotalPaise,
+        sgstPaise: acc.sgstPaise + e.totals.sgstTotalPaise,
+        igstPaise: acc.igstPaise + e.totals.igstTotalPaise,
+      }),
+      { taxablePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0 }
+    );
+
+    const net3b = {
+      taxablePaise: outward.taxablePaise - creditAdj.taxablePaise,
+      cgstPaise: outward.cgstPaise - creditAdj.cgstPaise,
+      sgstPaise: outward.sgstPaise - creditAdj.sgstPaise,
+      igstPaise: outward.igstPaise - creditAdj.igstPaise,
+    };
+
+    return {
+      b2b,
+      b2cSummary,
+      monthCredits,
+      hsnSummary: Array.from(hsnMap.values()),
+      outward,
+      creditAdj,
+      net3b,
+    };
+  }, [invoices, creditNotes, customers, businessProfile.state, gstrMonth]);
+
+  const handleExportGstr1Csv = () => {
+    const headers = [
+      "Section",
+      "GSTIN",
+      "Doc Number",
+      "Date",
+      "Taxable (INR)",
+      "CGST (INR)",
+      "SGST (INR)",
+      "IGST (INR)",
+      "Total (INR)",
+    ];
+    const rows: Array<Array<string | number>> = [];
+    for (const e of gstrData.b2b) {
+      rows.push([
+        "B2B",
+        e.customer?.gstin ?? "",
+        e.invoice.invoiceNumber,
+        e.invoice.invoiceDate,
+        Number((e.totals.taxableTotalPaise / 100).toFixed(2)),
+        Number((e.totals.cgstTotalPaise / 100).toFixed(2)),
+        Number((e.totals.sgstTotalPaise / 100).toFixed(2)),
+        Number((e.totals.igstTotalPaise / 100).toFixed(2)),
+        Number((e.totals.grandTotalPaise / 100).toFixed(2)),
+      ]);
+    }
+    rows.push([
+      `B2C Summary (${gstrData.b2cSummary.count} invoices)`,
+      "—",
+      "—",
+      gstrMonth,
+      Number((gstrData.b2cSummary.taxablePaise / 100).toFixed(2)),
+      Number((gstrData.b2cSummary.cgstPaise / 100).toFixed(2)),
+      Number((gstrData.b2cSummary.sgstPaise / 100).toFixed(2)),
+      Number((gstrData.b2cSummary.igstPaise / 100).toFixed(2)),
+      Number((gstrData.b2cSummary.totalPaise / 100).toFixed(2)),
+    ]);
+    for (const c of gstrData.monthCredits) {
+      rows.push([
+        "Credit Note",
+        c.cust?.gstin || "—",
+        c.cn.creditNoteNumber,
+        c.cn.creditDate,
+        Number((c.totals.taxableTotalPaise / 100).toFixed(2)),
+        Number((c.totals.cgstTotalPaise / 100).toFixed(2)),
+        Number((c.totals.sgstTotalPaise / 100).toFixed(2)),
+        Number((c.totals.igstTotalPaise / 100).toFixed(2)),
+        Number((c.totals.grandTotalPaise / 100).toFixed(2)),
+      ]);
+    }
+    downloadCsv(`adnex-gstr1-helper-${gstrMonth}.csv`, headers, rows);
+  };
+
+  const handleExportGstr3bCsv = () => {
+    const headers = [
+      "Particulars",
+      "Taxable (INR)",
+      "CGST (INR)",
+      "SGST (INR)",
+      "IGST (INR)",
+    ];
+    const rows: Array<Array<string | number>> = [
+      [
+        "Outward Taxable Supplies",
+        Number((gstrData.outward.taxablePaise / 100).toFixed(2)),
+        Number((gstrData.outward.cgstPaise / 100).toFixed(2)),
+        Number((gstrData.outward.sgstPaise / 100).toFixed(2)),
+        Number((gstrData.outward.igstPaise / 100).toFixed(2)),
+      ],
+      [
+        "Less: Credit Notes Issued",
+        Number((gstrData.creditAdj.taxablePaise / 100).toFixed(2)),
+        Number((gstrData.creditAdj.cgstPaise / 100).toFixed(2)),
+        Number((gstrData.creditAdj.sgstPaise / 100).toFixed(2)),
+        Number((gstrData.creditAdj.igstPaise / 100).toFixed(2)),
+      ],
+      [
+        "Net Tax Payable (Helper)",
+        Number((gstrData.net3b.taxablePaise / 100).toFixed(2)),
+        Number((gstrData.net3b.cgstPaise / 100).toFixed(2)),
+        Number((gstrData.net3b.sgstPaise / 100).toFixed(2)),
+        Number((gstrData.net3b.igstPaise / 100).toFixed(2)),
+      ],
+    ];
+    downloadCsv(`adnex-gstr3b-helper-${gstrMonth}.csv`, headers, rows);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Period Filter */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              Reports &amp; GSTR Helpers
+            </h1>
+            <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+              SQLite Live
+            </span>
+          </div>
+          <p className="mt-1 text-sm text-slate-600">
+            Sales, GST tax summary, receivables ageing, CSV/Excel exports, and
+            GSTR-1 / GSTR-3B helpers.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
+          <button
+            type="button"
+            onClick={() => handlePresetChange("current_month")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              preset === "current_month"
+                ? "bg-blue-600 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Current Month
+          </button>
+          <button
+            type="button"
+            onClick={() => handlePresetChange("all_time")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              preset === "all_time"
+                ? "bg-blue-600 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            All Time
+          </button>
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => {
+              setPreset("custom");
+              setFromDate(e.target.value);
+            }}
+            aria-label="Report from date"
+            className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+          />
+          <span className="text-xs text-slate-400">to</span>
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => {
+              setPreset("custom");
+              setToDate(e.target.value);
+            }}
+            aria-label="Report to date"
+            className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+          />
+        </div>
+      </div>
+
+      {/* Sales Summary */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-5 w-5 text-blue-600" />
+            <h2 className="text-base font-semibold text-slate-900">
+              Sales Summary ({activeInvoicesInPeriod.length} Sent+ Invoices)
+            </h2>
+          </div>
+          {salesSummary.reconciles && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Invoiced − Credits − Received = Due
+            </span>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-lg bg-slate-50 p-4">
+            <p className="text-xs font-medium text-slate-500">
+              Total Invoiced (Sent+)
+            </p>
+            <p className="mt-1 text-xl font-bold text-slate-900">
+              {formatInrFromPaise(salesSummary.totalInvoicedPaise, {
+                showDecimals: false,
+              })}
+            </p>
+          </div>
+          <div className="rounded-lg bg-indigo-50/70 p-4">
+            <p className="text-xs font-medium text-indigo-700">
+              Credit Notes Issued
+            </p>
+            <p className="mt-1 text-xl font-bold text-indigo-900">
+              {formatInrFromPaise(salesSummary.totalCreditsPaise, {
+                showDecimals: false,
+              })}
+            </p>
+          </div>
+          <div className="rounded-lg bg-emerald-50/70 p-4">
+            <p className="text-xs font-medium text-emerald-700">
+              Amount Received
+            </p>
+            <p className="mt-1 text-xl font-bold text-emerald-900">
+              {formatInrFromPaise(salesSummary.totalReceivedPaise, {
+                showDecimals: false,
+              })}
+            </p>
+          </div>
+          <div className="rounded-lg bg-amber-50/70 p-4">
+            <p className="text-xs font-medium text-amber-800">Amount Due</p>
+            <p className="mt-1 text-xl font-bold text-amber-900">
+              {formatInrFromPaise(salesSummary.totalDuePaise, {
+                showDecimals: false,
+              })}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Exports Bar */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <h2 className="text-base font-semibold text-slate-900">
+          Export Selected Period (Local CSV &amp; Excel .xlsx)
+        </h2>
+        <div className="mt-3 flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleExportInvoices("csv")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Invoices CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportInvoices("xlsx")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Invoices Excel (.xlsx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportPayments("csv")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Payments CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportPayments("xlsx")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Payments Excel (.xlsx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportTaxSummary("csv")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Tax Summary CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportTaxSummary("xlsx")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Tax Summary Excel (.xlsx)</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Tax Summary & Receivables Ageing */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-7">
+          <div className="border-b border-slate-200 px-5 py-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Tax Summary by GST Slab
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-semibold uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Slab</th>
+                  <th className="px-4 py-2.5 text-right">Taxable</th>
+                  <th className="px-4 py-2.5 text-right">CGST</th>
+                  <th className="px-4 py-2.5 text-right">SGST</th>
+                  <th className="px-4 py-2.5 text-right">IGST</th>
+                  <th className="px-4 py-2.5 text-right">Total Tax</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {taxBySlab.map((row) => (
+                  <tr key={row.slab}>
+                    <td className="px-4 py-2.5 font-semibold">{row.slab}%</td>
+                    <td className="px-4 py-2.5 text-right">
+                      {formatInrFromPaise(row.taxablePaise, {
+                        showDecimals: true,
+                      })}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {formatInrFromPaise(row.cgstPaise, {
+                        showDecimals: true,
+                      })}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {formatInrFromPaise(row.sgstPaise, {
+                        showDecimals: true,
+                      })}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {formatInrFromPaise(row.igstPaise, {
+                        showDecimals: true,
+                      })}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-semibold">
+                      {formatInrFromPaise(row.totalTaxPaise, {
+                        showDecimals: true,
+                      })}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="bg-slate-50 font-bold text-slate-900">
+                  <td className="px-4 py-2.5">Total</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(taxTotals.taxablePaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(taxTotals.cgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(taxTotals.sgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(taxTotals.igstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(taxTotals.totalTaxPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div className="space-y-6 lg:col-span-5">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <h2 className="text-base font-semibold text-slate-900">
+              Receivables Ageing
+            </h2>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Not due</dt>
+                <dd className="font-semibold">
+                  {formatInrFromPaise(ageingBuckets.notDue, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-amber-700">1–30 days overdue</dt>
+                <dd className="font-semibold text-amber-800">
+                  {formatInrFromPaise(ageingBuckets.days1to30, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-orange-700">31–60 days overdue</dt>
+                <dd className="font-semibold text-orange-800">
+                  {formatInrFromPaise(ageingBuckets.days31to60, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-rose-700">60+ days overdue</dt>
+                <dd className="font-semibold text-rose-800">
+                  {formatInrFromPaise(ageingBuckets.days60Plus, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <h2 className="text-base font-semibold text-slate-900">
+              Payments by Mode
+            </h2>
+            <dl className="mt-3 space-y-2 text-sm">
+              {paymentsByMode.map((m) => (
+                <div key={m.mode} className="flex justify-between">
+                  <dt className="text-slate-600">{m.mode}</dt>
+                  <dd className="font-semibold">
+                    {formatInrFromPaise(m.totalPaise, { showDecimals: true })}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
+      </div>
+
+      {/* Top Customers & Top Items */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <h2 className="text-base font-semibold text-slate-900">
+            Top Customers (Selected Period)
+          </h2>
+          {topCustomers.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">
+              No invoiced customers in this period.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-slate-100 text-sm">
+              {topCustomers.map((c) => (
+                <li
+                  key={c.businessName}
+                  className="flex items-center justify-between py-2.5"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900">
+                      {c.businessName}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {c.count} invoice{c.count === 1 ? "" : "s"}
+                    </p>
+                  </div>
+                  <span className="font-semibold text-slate-900">
+                    {formatInrFromPaise(c.totalPaise, { showDecimals: false })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <h2 className="text-base font-semibold text-slate-900">
+            Top Items / Services (Selected Period)
+          </h2>
+          {topItems.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">
+              No items invoiced in this period.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-slate-100 text-sm">
+              {topItems.map((it) => (
+                <li
+                  key={`${it.description}-${it.hsnSac}`}
+                  className="flex items-center justify-between py-2.5"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900">
+                      {it.description}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      HSN/SAC {it.hsnSac || "—"} • Qty {it.qty}
+                    </p>
+                  </div>
+                  <span className="font-semibold text-slate-900">
+                    {formatInrFromPaise(it.totalPaise, { showDecimals: false })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* GSTR-1 & GSTR-3B Helpers */}
+      <section className="rounded-xl border border-amber-200 bg-white p-5 sm:p-6 shadow-xs space-y-6">
+        <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-600" />
+              <h2 className="text-lg font-bold text-slate-900">
+                GSTR-1 &amp; GSTR-3B Helpers
+              </h2>
+            </div>
+            <p className="mt-1 text-xs font-semibold text-amber-800">
+              Helper summary only — verify with your accountant before filing.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="gstr-month"
+              className="text-xs font-medium text-slate-600"
+            >
+              Filing Month:
+            </label>
+            <input
+              id="gstr-month"
+              type="month"
+              value={gstrMonth}
+              onChange={(e) => setGstrMonth(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            />
+          </div>
+        </div>
+
+        {/* GSTR-1 */}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-slate-900">
+              GSTR-1 Helper ({gstrMonth})
+            </h3>
+            <button
+              type="button"
+              onClick={handleExportGstr1Csv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export GSTR-1 CSV</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-lg border border-slate-200 p-4">
+              <h4 className="text-xs font-bold uppercase text-slate-500">
+                B2B Invoices (Registered GSTIN) — {gstrData.b2b.length}
+              </h4>
+              {gstrData.b2b.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  No B2B invoices in {gstrMonth}.
+                </p>
+              ) : (
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-1.5">GSTIN</th>
+                        <th className="py-1.5">Inv #</th>
+                        <th className="py-1.5">Date</th>
+                        <th className="py-1.5 text-right">Taxable</th>
+                        <th className="py-1.5 text-right">Tax</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {gstrData.b2b.map(({ invoice, customer, totals }) => (
+                        <tr key={invoice.id}>
+                          <td className="py-1.5 font-mono">
+                            {customer?.gstin}
+                          </td>
+                          <td className="py-1.5 font-mono">
+                            <Link
+                              href={`/invoices/${invoice.id}`}
+                              className="text-blue-600 hover:underline"
+                            >
+                              {invoice.invoiceNumber}
+                            </Link>
+                          </td>
+                          <td className="py-1.5">
+                            {formatDisplayDate(invoice.invoiceDate)}
+                          </td>
+                          <td className="py-1.5 text-right">
+                            {formatInrFromPaise(totals.taxableTotalPaise, {
+                              showDecimals: true,
+                            })}
+                          </td>
+                          <td className="py-1.5 text-right">
+                            {formatInrFromPaise(totals.totalTaxPaise, {
+                              showDecimals: true,
+                            })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 p-4 text-xs">
+                <h4 className="font-bold uppercase text-slate-500">
+                  B2C Summary (Unregistered) — {gstrData.b2cSummary.count}{" "}
+                  invoice(s)
+                </h4>
+                <p className="mt-2 text-slate-700">
+                  Taxable:{" "}
+                  <strong>
+                    {formatInrFromPaise(gstrData.b2cSummary.taxablePaise, {
+                      showDecimals: true,
+                    })}
+                  </strong>{" "}
+                  • CGST:{" "}
+                  {formatInrFromPaise(gstrData.b2cSummary.cgstPaise, {
+                    showDecimals: true,
+                  })}{" "}
+                  • SGST:{" "}
+                  {formatInrFromPaise(gstrData.b2cSummary.sgstPaise, {
+                    showDecimals: true,
+                  })}{" "}
+                  • IGST:{" "}
+                  {formatInrFromPaise(gstrData.b2cSummary.igstPaise, {
+                    showDecimals: true,
+                  })}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 p-4 text-xs">
+                <h4 className="font-bold uppercase text-slate-500">
+                  Credit Notes in {gstrMonth} — {gstrData.monthCredits.length}
+                </h4>
+                {gstrData.monthCredits.length === 0 ? (
+                  <p className="mt-1 text-slate-500">
+                    No issued credit notes in {gstrMonth}.
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-1">
+                    {gstrData.monthCredits.map(({ cn, totals }) => (
+                      <li key={cn.id} className="flex justify-between">
+                        <span className="font-mono">{cn.creditNoteNumber}</span>
+                        <span>
+                          Taxable:{" "}
+                          {formatInrFromPaise(totals.taxableTotalPaise, {
+                            showDecimals: true,
+                          })}{" "}
+                          • Tax:{" "}
+                          {formatInrFromPaise(totals.totalTaxPaise, {
+                            showDecimals: true,
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* HSN/SAC Summary */}
+          <div className="rounded-lg border border-slate-200 p-4">
+            <h4 className="text-xs font-bold uppercase text-slate-500">
+              HSN / SAC Summary ({gstrMonth})
+            </h4>
+            {gstrData.hsnSummary.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-500">
+                No outward supplies in {gstrMonth}.
+              </p>
+            ) : (
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-1.5">HSN/SAC</th>
+                      <th className="py-1.5 text-right">Qty</th>
+                      <th className="py-1.5 text-right">Taxable</th>
+                      <th className="py-1.5 text-right">CGST</th>
+                      <th className="py-1.5 text-right">SGST</th>
+                      <th className="py-1.5 text-right">IGST</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {gstrData.hsnSummary.map((h) => (
+                      <tr key={h.hsnSac}>
+                        <td className="py-1.5 font-mono">{h.hsnSac}</td>
+                        <td className="py-1.5 text-right">{h.qty}</td>
+                        <td className="py-1.5 text-right">
+                          {formatInrFromPaise(h.taxablePaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                        <td className="py-1.5 text-right">
+                          {formatInrFromPaise(h.cgstPaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                        <td className="py-1.5 text-right">
+                          {formatInrFromPaise(h.sgstPaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                        <td className="py-1.5 text-right">
+                          {formatInrFromPaise(h.igstPaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* GSTR-3B */}
+        <div className="space-y-3 border-t border-slate-200 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-slate-900">
+              GSTR-3B Helper ({gstrMonth})
+            </h3>
+            <button
+              type="button"
+              onClick={handleExportGstr3bCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export GSTR-3B CSV</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-semibold uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Particulars</th>
+                  <th className="px-4 py-2.5 text-right">Taxable</th>
+                  <th className="px-4 py-2.5 text-right">CGST</th>
+                  <th className="px-4 py-2.5 text-right">SGST</th>
+                  <th className="px-4 py-2.5 text-right">IGST</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                <tr>
+                  <td className="px-4 py-2.5 font-medium">
+                    Outward Taxable Supplies
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.outward.taxablePaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.outward.cgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.outward.sgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.outward.igstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 text-indigo-700">
+                    Less: Credit Note Tax Adjustment
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-indigo-700">
+                    -
+                    {formatInrFromPaise(gstrData.creditAdj.taxablePaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-indigo-700">
+                    -
+                    {formatInrFromPaise(gstrData.creditAdj.cgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-indigo-700">
+                    -
+                    {formatInrFromPaise(gstrData.creditAdj.sgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-indigo-700">
+                    -
+                    {formatInrFromPaise(gstrData.creditAdj.igstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                </tr>
+                <tr className="bg-slate-50 font-bold text-slate-900">
+                  <td className="px-4 py-2.5">Net Tax Payable (Helper)</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.net3b.taxablePaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.net3b.cgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.net3b.sgstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {formatInrFromPaise(gstrData.net3b.igstPaise, {
+                      showDecimals: true,
+                    })}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

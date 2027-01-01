@@ -171,7 +171,7 @@ export default function InvoiceA4PreviewPage() {
     }
   };
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayError("");
     const amt = Number(payAmount);
@@ -179,7 +179,7 @@ export default function InvoiceA4PreviewPage() {
       setPayError("Payment amount must be greater than zero.");
       return;
     }
-    const res = addPayment({
+    const res = await addPayment({
       invoiceId: invoice.id,
       paymentDate: payDate,
       amountInr: Math.round(amt * 100) / 100,

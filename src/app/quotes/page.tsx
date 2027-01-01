@@ -42,6 +42,8 @@ export default function QuotesPage() {
     useDemoStore();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | QuoteStatus>("All");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [actionError, setActionError] = useState("");
 
   const enriched = useMemo(() => {
@@ -64,6 +66,8 @@ export default function QuotesPage() {
     const q = searchQuery.trim().toLowerCase();
     return enriched.filter(({ quote, customer }) => {
       if (statusFilter !== "All" && quote.status !== statusFilter) return false;
+      if (fromDate && quote.quoteDate < fromDate) return false;
+      if (toDate && quote.quoteDate > toDate) return false;
       if (!q) return true;
       return (
         quote.quoteNumber.toLowerCase().includes(q) ||
@@ -71,16 +75,16 @@ export default function QuotesPage() {
         (customer?.name ?? "").toLowerCase().includes(q)
       );
     });
-  }, [enriched, searchQuery, statusFilter]);
+  }, [enriched, searchQuery, statusFilter, fromDate, toDate]);
 
-  const handleConvert = (quoteId: string) => {
+  const handleConvert = async (quoteId: string) => {
     setActionError("");
-    const res = convertQuoteToInvoice(quoteId);
+    const res = await convertQuoteToInvoice(quoteId);
     if (!res.ok) {
       setActionError(res.error);
       return;
     }
-    router.push(`/invoices/${res.invoice.id}`);
+    router.push(`/invoices/${res.data.id}`);
   };
 
   return (
@@ -130,6 +134,24 @@ export default function QuotesPage() {
               placeholder="Search by quote number or customer..."
               aria-label="Search quotes"
               className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              aria-label="From date"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700"
+            />
+            <span className="text-xs text-slate-400">to</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              aria-label="To date"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700"
             />
           </div>
 
