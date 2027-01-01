@@ -1,6 +1,6 @@
 {
   "name": "adnex-invoice",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "main": "electron/main.js",
   "description": "Original GST invoice generator by ADNEX for Indian small businesses, agencies, and consultants.",
@@ -9,8 +9,56 @@
     "build": "next build",
     "start": "next start -p 3200",
     "desktop": "node electron/launch.js",
+    "dist": "npm.cmd run build && node electron/prepare-standalone.js && electron-builder --win nsis --x64",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
+  },
+  "build": {
+    "appId": "com.adnex.invoice",
+    "productName": "ADNEX Invoice",
+    "afterPack": "electron/after-pack.js",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/main.js",
+      "electron/icon.png",
+      "electron/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "standalone",
+        "filter": [
+          "**/*",
+          "!data/**",
+          "!backups/**",
+          "!.env*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ADNEX Invoice",
+      "artifactName": "ADNEX-Invoice-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false
+    }
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -28,6 +76,7 @@
     "@types/react": "^19.1.5",
     "@types/react-dom": "^19.1.5",
     "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.27.0",
     "eslint-config-next": "^15.3.3",
     "tailwindcss": "^4.1.7",

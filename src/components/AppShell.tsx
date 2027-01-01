@@ -293,8 +293,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto flex max-w-6xl items-center gap-2 text-xs font-medium">
             <Info className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              ADNEX Invoice — Demo data saved locally in SQLite
-              (data/adnex-invoice.db).
+              ADNEX Invoice — Demo data saved locally in SQLite.
             </span>
           </div>
         </div>

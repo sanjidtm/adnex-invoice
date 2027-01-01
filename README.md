@@ -49,6 +49,18 @@ npm.cmd run desktop
 ```
 This builds the Next.js app if needed, starts the local server bound to `127.0.0.1` (preferring port `3200`, or another free local port if `3200` is busy), and opens the **ADNEX Invoice** desktop window. External links (WhatsApp share, `mailto:`) open in your system browser/mail app, and A4 **Print / Save as PDF** works natively.
 
+### Windows Installer (NSIS — Phase 7B)
+- **Build the installer:**
+  ```powershell
+  cd C:\Projects\adnex-invoice
+  npm.cmd install
+  npm.cmd run dist
+  ```
+  Outputs `dist\ADNEX-Invoice-Setup-1.0.0.exe` (git-ignored).
+- **Install:** Run `ADNEX-Invoice-Setup-1.0.0.exe`. Because the installer is unsigned, Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**. Installs per-user (no administrator rights required), lets you choose the install directory, and creates Desktop & Start Menu shortcuts.
+- **Launch:** Double-click the **ADNEX Invoice** Desktop shortcut or open it from the Start Menu (no terminal or separate Node.js install required).
+- **Uninstall:** Use **Apps & features** (or `Uninstall ADNEX Invoice.exe`). Uninstalling removes the app binaries only and **preserves** your AppData database and Documents backups.
+
 - **Desktop Database:** `%APPDATA%\ADNEX Invoice\adnex-invoice.db` (separate from `data/adnex-invoice.db` used in web/dev mode)
 - **Desktop Backups:** `Documents\ADNEX Invoice Backups`
 
@@ -99,7 +111,7 @@ This builds the Next.js app if needed, starts the local server bound to `127.0.0
 
 ## Later Phases (Not Built — Require Separate Approval)
 
-- Windows NSIS installer / `.exe` packaging (Phase 7B)
+- Code signing for the Windows installer & auto-update
 - Thermal counter receipt printing
 - Customer self-service portal
 - Official WhatsApp Business API / automated email sending

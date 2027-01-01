@@ -39,6 +39,7 @@ yarn-error.log*
 /data/*.db-shm
 /data/*.db-journal
 /backups/
+/dist/
 
 # typescript
 *.tsbuildinfo

@@ -49,7 +49,7 @@ export default function LoginPage() {
             ADNEX <span className="text-blue-600">Invoice</span>
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Milestone 5 Preview — Sign in to continue
+            Sign in to continue
           </p>
         </div>
 
