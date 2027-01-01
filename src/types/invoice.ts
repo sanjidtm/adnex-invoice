@@ -35,6 +35,13 @@ export interface ItemService {
 
 export type InvoiceStatus = "Draft" | "Sent";
 
+export type DerivedInvoiceStatus =
+  | "Draft"
+  | "Sent"
+  | "Partially Paid"
+  | "Paid"
+  | "Overdue";
+
 export type InvoiceTaxType = "regular" | "no_gst" | "reverse_charge";
 
 export interface InvoiceLineItem {
@@ -60,5 +67,73 @@ export interface Invoice {
   notes: string;
   terms: string;
   status: InvoiceStatus;
+  sourceQuoteId?: string;
+  sourceRecurringId?: string;
+  createdAt: string;
+}
+
+export type QuoteStatus =
+  | "Draft"
+  | "Sent"
+  | "Accepted"
+  | "Rejected"
+  | "Converted";
+
+export interface Quote {
+  id: string;
+  quoteNumber: string;
+  customerId: string;
+  quoteDate: string; // YYYY-MM-DD
+  validTill: string; // YYYY-MM-DD
+  taxType: InvoiceTaxType;
+  lines: InvoiceLineItem[];
+  notes: string;
+  terms: string;
+  status: QuoteStatus;
+  convertedInvoiceId?: string;
+  createdAt: string;
+}
+
+export type CreditNoteStatus = "Draft" | "Issued";
+
+export interface CreditNote {
+  id: string;
+  creditNoteNumber: string;
+  invoiceId: string;
+  creditDate: string; // YYYY-MM-DD
+  reason: string;
+  taxType: InvoiceTaxType;
+  lines: InvoiceLineItem[];
+  notes: string;
+  status: CreditNoteStatus;
+  createdAt: string;
+}
+
+export type RecurringFrequency = "Monthly" | "Quarterly" | "Yearly";
+export type RecurringStatus = "Active" | "Paused";
+
+export interface RecurringTemplate {
+  id: string;
+  name: string;
+  customerId: string;
+  frequency: RecurringFrequency;
+  nextInvoiceDate: string; // YYYY-MM-DD
+  taxType: InvoiceTaxType;
+  lines: InvoiceLineItem[];
+  notes: string;
+  terms: string;
+  status: RecurringStatus;
+  createdAt: string;
+}
+
+export type PaymentMode = "Cash" | "UPI" | "Bank Transfer" | "Cheque";
+
+export interface Payment {
+  id: string;
+  invoiceId: string;
+  paymentDate: string; // YYYY-MM-DD
+  amountInr: number;
+  mode: PaymentMode;
+  note: string;
   createdAt: string;
 }

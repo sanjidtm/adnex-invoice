@@ -10,6 +10,8 @@ import {
   Package,
   FileText,
   FileSpreadsheet,
+  FileMinus2,
+  Repeat,
   Wallet,
   BarChart3,
   Settings,
@@ -35,14 +37,16 @@ interface FutureNavItem {
 const ACTIVE_NAV: NavItem[] = [
   { label: "Dashboard", href: "/", icon: LayoutDashboard },
   { label: "Invoices", href: "/invoices", icon: FileText },
+  { label: "Quotes", href: "/quotes", icon: FileSpreadsheet },
+  { label: "Credit Notes", href: "/credit-notes", icon: FileMinus2 },
+  { label: "Recurring", href: "/recurring", icon: Repeat },
+  { label: "Payments / Dues", href: "/payments", icon: Wallet },
   { label: "Business Profile", href: "/business-profile", icon: Building2 },
   { label: "Customers", href: "/customers", icon: Users },
   { label: "Items / Services", href: "/items", icon: Package },
 ];
 
 const FUTURE_NAV: FutureNavItem[] = [
-  { label: "Quotes", milestone: "Milestone 3", icon: FileSpreadsheet },
-  { label: "Payments", milestone: "Milestone 3", icon: Wallet },
   { label: "Reports", milestone: "Milestone 4", icon: BarChart3 },
   { label: "Settings", milestone: "Milestone 5", icon: Settings },
 ];
@@ -73,7 +77,7 @@ function AdnexLogo() {
           <span className="text-base font-medium text-blue-600">Invoice</span>
         </div>
         <p className="text-[11px] font-medium text-slate-500">
-          Milestone 2 Preview
+          Milestone 3 Preview
         </p>
       </div>
     </div>
@@ -237,7 +241,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto flex max-w-6xl items-center gap-2.5 text-xs sm:text-sm font-medium">
             <Info className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              Milestone 2 preview — demo data only, changes are not saved yet.
+              Milestone 3 preview — demo data only, changes are not saved yet.
             </span>
           </div>
         </div>

@@ -4,9 +4,9 @@ import { DemoStoreProvider } from "@/context/DemoStoreContext";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "ADNEX Invoice — GST Invoice Core (Milestone 2)",
+  title: "ADNEX Invoice — Documents & Payments (Milestone 3)",
   description:
-    "Original GST invoice generator by ADNEX for Indian small businesses, agencies, and consultants. Milestone 2 demo preview.",
+    "Original GST invoice generator by ADNEX for Indian small businesses, agencies, and consultants. Milestone 3 demo preview.",
 };
 
 export default function RootLayout({

@@ -1,4 +1,12 @@
-import { InvoiceLineItem, InvoiceTaxType } from "@/types/invoice";
+import {
+  CreditNote,
+  DerivedInvoiceStatus,
+  Invoice,
+  InvoiceLineItem,
+  InvoiceTaxType,
+  Payment,
+  RecurringFrequency,
+} from "@/types/invoice";
 
 export interface ComputedLineItem {
   id: string;
@@ -260,4 +268,169 @@ export function formatDisplayDate(isoDate: string): string {
     month: "short",
     year: "numeric",
   }).format(parsed);
+}
+
+export function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function advanceDateByFrequency(
+  isoDate: string,
+  frequency: RecurringFrequency
+): string {
+  const d = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  if (frequency === "Monthly") {
+    d.setMonth(d.getMonth() + 1);
+  } else if (frequency === "Quarterly") {
+    d.setMonth(d.getMonth() + 3);
+  } else {
+    d.setFullYear(d.getFullYear() + 1);
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function computeDaysOverdue(
+  dueDateIso: string,
+  todayIso: string = getTodayIso()
+): number {
+  const due = new Date(`${dueDateIso}T00:00:00`);
+  const today = new Date(`${todayIso}T00:00:00`);
+  if (Number.isNaN(due.getTime()) || Number.isNaN(today.getTime())) return 0;
+  const diffMs = today.getTime() - due.getTime();
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  return diffDays > 0 ? diffDays : 0;
+}
+
+export interface InvoiceFinancials {
+  totals: ComputedInvoiceTotals;
+  issuedCreditsPaise: number;
+  paymentsReceivedPaise: number;
+  balanceDuePaise: number;
+  daysOverdue: number;
+  derivedStatus: DerivedInvoiceStatus;
+}
+
+export function computeInvoiceFinancials(params: {
+  invoice: Invoice;
+  businessState: string;
+  customerState: string;
+  creditNotes: CreditNote[];
+  payments: Payment[];
+  todayIso?: string;
+}): InvoiceFinancials {
+  const {
+    invoice,
+    businessState,
+    customerState,
+    creditNotes,
+    payments,
+    todayIso = getTodayIso(),
+  } = params;
+
+  const totals = calculateInvoiceTotals({
+    lines: invoice.lines,
+    businessState,
+    customerState,
+    taxType: invoice.taxType,
+  });
+
+  const rawIssuedCreditsPaise = creditNotes
+    .filter((cn) => cn.invoiceId === invoice.id && cn.status === "Issued")
+    .reduce((sum, cn) => {
+      const cnTotals = calculateInvoiceTotals({
+        lines: cn.lines,
+        businessState,
+        customerState,
+        taxType: cn.taxType,
+      });
+      return sum + cnTotals.grandTotalPaise;
+    }, 0);
+
+  const issuedCreditsPaise = Math.min(
+    totals.grandTotalPaise,
+    rawIssuedCreditsPaise
+  );
+
+  const rawPaymentsPaise = payments
+    .filter((p) => p.invoiceId === invoice.id)
+    .reduce((sum, p) => sum + toPaise(p.amountInr), 0);
+
+  const paymentsReceivedPaise = Math.min(
+    Math.max(0, totals.grandTotalPaise - issuedCreditsPaise),
+    rawPaymentsPaise
+  );
+
+  const balanceDuePaise = Math.max(
+    0,
+    totals.grandTotalPaise - issuedCreditsPaise - paymentsReceivedPaise
+  );
+
+  const daysOverdue =
+    invoice.status === "Sent" && balanceDuePaise > 0
+      ? computeDaysOverdue(invoice.dueDate, todayIso)
+      : 0;
+
+  let derivedStatus: DerivedInvoiceStatus = "Draft";
+  if (invoice.status === "Sent") {
+    if (balanceDuePaise === 0) {
+      derivedStatus = "Paid";
+    } else if (paymentsReceivedPaise > 0) {
+      derivedStatus = "Partially Paid";
+    } else if (daysOverdue > 0) {
+      derivedStatus = "Overdue";
+    } else {
+      derivedStatus = "Sent";
+    }
+  }
+
+  return {
+    totals,
+    issuedCreditsPaise,
+    paymentsReceivedPaise,
+    balanceDuePaise,
+    daysOverdue,
+    derivedStatus,
+  };
+}
+
+export function buildShareMessages(params: {
+  businessName: string;
+  invoiceNumber: string;
+  balanceDuePaise: number;
+  dueDate: string;
+  customerName?: string;
+}) {
+  const {
+    businessName,
+    invoiceNumber,
+    balanceDuePaise,
+    dueDate,
+    customerName,
+  } = params;
+  const formattedDue = formatInrFromPaise(balanceDuePaise, {
+    showDecimals: balanceDuePaise % 100 !== 0,
+  });
+  const formattedDate = formatDisplayDate(dueDate);
+  const greeting = customerName ? `Hello ${customerName},` : "Hello,";
+
+  const whatsappText = `${greeting}\n\nThis is a friendly reminder from ${businessName} regarding Invoice ${invoiceNumber}.\nBalance Due: ${formattedDue}\nDue Date: ${formattedDate}\n\nThank you for your business!`;
+
+  const emailSubject = `Invoice ${invoiceNumber} from ${businessName} — Balance Due ${formattedDue}`;
+  const emailBody = `${greeting}\n\nPlease find the payment details for Invoice ${invoiceNumber} from ${businessName}:\n\n- Invoice Number: ${invoiceNumber}\n- Balance Due: ${formattedDue}\n- Due Date: ${formattedDate}\n\nKindly let us know once payment is initiated.\n\nRegards,\n${businessName}`;
+  const fullEmailCopy = `Subject: ${emailSubject}\n\n${emailBody}`;
+
+  return {
+    whatsappText,
+    emailSubject,
+    emailBody,
+    fullEmailCopy,
+  };
 }

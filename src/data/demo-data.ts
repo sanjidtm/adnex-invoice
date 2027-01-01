@@ -1,9 +1,13 @@
 import {
   BusinessProfile,
+  CreditNote,
   Customer,
   GstSlab,
   Invoice,
   ItemService,
+  Payment,
+  Quote,
+  RecurringTemplate,
 } from "@/types/invoice";
 
 export const INDIAN_STATES: string[] = [
@@ -280,12 +284,172 @@ export const SEED_INVOICES: Invoice[] = [
         gstSlab: 0,
       },
     ],
-    notes: "No-GST demo invoice example.",
+    notes: "No-GST demo invoice example (overdue).",
     terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Draft",
+    status: "Sent",
     createdAt: "2026-12-05T08:45:00.000Z",
   },
 ];
+
+export const SEED_QUOTES: Quote[] = [
+  {
+    id: "qt-2603",
+    quoteNumber: "QT-2603",
+    customerId: "cust-2",
+    quoteDate: "2026-12-26",
+    validTill: "2027-01-25",
+    taxType: "regular",
+    lines: [
+      {
+        id: "qline-2603-1",
+        itemId: "item-2",
+        description: "Next.js Web Application Development",
+        hsnSac: "998314",
+        quantity: 1,
+        unit: "Project",
+        rateInr: 45000,
+        discountInr: 2000,
+        gstSlab: 18,
+      },
+    ],
+    notes: "Booking portal revamp proposal (demo).",
+    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+    status: "Accepted",
+    createdAt: "2026-12-26T10:00:00.000Z",
+  },
+  {
+    id: "qt-2602",
+    quoteNumber: "QT-2602",
+    customerId: "cust-5",
+    quoteDate: "2026-12-18",
+    validTill: "2027-01-17",
+    taxType: "regular",
+    lines: [
+      {
+        id: "qline-2602-1",
+        itemId: "item-4",
+        description: "UI/UX Consulting & Wireframing",
+        hsnSac: "998313",
+        quantity: 10,
+        unit: "Hrs",
+        rateInr: 1800,
+        discountInr: 0,
+        gstSlab: 18,
+      },
+    ],
+    notes: "Interstate IGST quote (demo).",
+    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+    status: "Sent",
+    createdAt: "2026-12-18T11:30:00.000Z",
+  },
+  {
+    id: "qt-2601",
+    quoteNumber: "QT-2601",
+    customerId: "cust-6",
+    quoteDate: "2026-12-10",
+    validTill: "2027-01-09",
+    taxType: "regular",
+    lines: [
+      {
+        id: "qline-2601-1",
+        itemId: "item-5",
+        description: "Print Brochure Layout (A4 Tri-fold)",
+        hsnSac: "998912",
+        quantity: 2,
+        unit: "Nos",
+        rateInr: 4500,
+        discountInr: 0,
+        gstSlab: 12,
+      },
+    ],
+    notes: "Catalog design draft quote (demo).",
+    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+    status: "Draft",
+    createdAt: "2026-12-10T09:00:00.000Z",
+  },
+];
+
+export const SEED_CREDIT_NOTES: CreditNote[] = [
+  {
+    id: "cn-2601",
+    creditNoteNumber: "CN-2601",
+    invoiceId: "inv-2603",
+    creditDate: "2026-12-27",
+    reason: "Demo scope adjustment (draft credit note)",
+    taxType: "regular",
+    lines: [
+      {
+        id: "cnline-2601-1",
+        itemId: "item-1",
+        description: "Brand Identity & Logo Design",
+        hsnSac: "998391",
+        quantity: 1,
+        unit: "Project",
+        rateInr: 2000,
+        discountInr: 0,
+        gstSlab: 18,
+      },
+    ],
+    notes: "Draft credit note — not yet issued.",
+    status: "Draft",
+    createdAt: "2026-12-27T12:00:00.000Z",
+  },
+];
+
+export const SEED_RECURRING_TEMPLATES: RecurringTemplate[] = [
+  {
+    id: "rec-1",
+    name: "Malabar Spice — Monthly Cloud Maintenance",
+    customerId: "cust-1",
+    frequency: "Monthly",
+    nextInvoiceDate: "2027-01-05",
+    taxType: "regular",
+    lines: [
+      {
+        id: "recline-1-1",
+        itemId: "item-3",
+        description: "Monthly Website & Cloud Maintenance",
+        hsnSac: "998316",
+        quantity: 1,
+        unit: "Months",
+        rateInr: 6500,
+        discountInr: 0,
+        gstSlab: 18,
+      },
+    ],
+    notes: "Recurring monthly retainer (demo).",
+    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+    status: "Active",
+    createdAt: "2026-12-01T09:00:00.000Z",
+  },
+  {
+    id: "rec-2",
+    name: "Vembanad Eco Stays — Quarterly UI Review",
+    customerId: "cust-2",
+    frequency: "Quarterly",
+    nextInvoiceDate: "2027-02-01",
+    taxType: "regular",
+    lines: [
+      {
+        id: "recline-2-1",
+        itemId: "item-4",
+        description: "UI/UX Consulting & Wireframing",
+        hsnSac: "998313",
+        quantity: 4,
+        unit: "Hrs",
+        rateInr: 1800,
+        discountInr: 0,
+        gstSlab: 18,
+      },
+    ],
+    notes: "Paused quarterly template (demo).",
+    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+    status: "Paused",
+    createdAt: "2026-12-01T09:15:00.000Z",
+  },
+];
+
+export const SEED_PAYMENTS: Payment[] = [];
 
 export function formatInr(amount: number): string {
   return new Intl.NumberFormat("en-IN", {

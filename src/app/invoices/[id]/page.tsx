@@ -1,22 +1,63 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Pencil, Printer, Send, CheckCircle2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Pencil,
+  Printer,
+  Send,
+  CheckCircle2,
+  PlusCircle,
+  Trash2,
+  Copy,
+  Mail,
+  MessageCircle,
+  AlertCircle,
+  FileMinus2,
+} from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 import {
+  buildShareMessages,
   calculateInvoiceTotals,
+  computeInvoiceFinancials,
   formatDisplayDate,
   formatInrFromPaise,
   formatSignedInrFromPaise,
+  getTodayIso,
 } from "@/lib/gst";
 import { UpiQrCode } from "@/components/UpiQrCode";
+import { DerivedInvoiceStatus, PaymentMode } from "@/types/invoice";
+
+const STATUS_BADGE: Record<DerivedInvoiceStatus, string> = {
+  Draft: "border-slate-200 bg-slate-100 text-slate-700",
+  Sent: "border-blue-200 bg-blue-50 text-blue-700",
+  "Partially Paid": "border-amber-200 bg-amber-50 text-amber-700",
+  Paid: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  Overdue: "border-rose-200 bg-rose-50 text-rose-700",
+};
+
+const PAYMENT_MODES: PaymentMode[] = [
+  "UPI",
+  "Bank Transfer",
+  "Cash",
+  "Cheque",
+];
 
 export default function InvoiceA4PreviewPage() {
   const params = useParams<{ id: string }>();
-  const { businessProfile, customers, invoices, markInvoiceAsSent } =
-    useDemoStore();
+  const {
+    businessProfile,
+    customers,
+    invoices,
+    quotes,
+    creditNotes,
+    payments,
+    markInvoiceAsSent,
+    addPayment,
+    deletePayment,
+  } = useDemoStore();
 
   const invoice = invoices.find((inv) => inv.id === params.id);
   const customer = useMemo(
@@ -27,17 +68,55 @@ export default function InvoiceA4PreviewPage() {
     [customers, invoice]
   );
 
-  const totals = useMemo(() => {
+  const financials = useMemo(() => {
     if (!invoice) return null;
-    return calculateInvoiceTotals({
-      lines: invoice.lines,
+    return computeInvoiceFinancials({
+      invoice,
       businessState: businessProfile.state,
       customerState: customer?.state ?? businessProfile.state,
-      taxType: invoice.taxType,
+      creditNotes,
+      payments,
     });
-  }, [invoice, businessProfile.state, customer?.state]);
+  }, [invoice, businessProfile.state, customer?.state, creditNotes, payments]);
 
-  if (!invoice || !totals) {
+  const linkedCreditNotes = useMemo(() => {
+    if (!invoice) return [];
+    return creditNotes
+      .filter((cn) => cn.invoiceId === invoice.id)
+      .map((cn) => ({
+        cn,
+        totals: calculateInvoiceTotals({
+          lines: cn.lines,
+          businessState: businessProfile.state,
+          customerState: customer?.state ?? businessProfile.state,
+          taxType: cn.taxType,
+        }),
+      }));
+  }, [creditNotes, invoice, businessProfile.state, customer?.state]);
+
+  const invoicePayments = useMemo(
+    () => (invoice ? payments.filter((p) => p.invoiceId === invoice.id) : []),
+    [payments, invoice]
+  );
+
+  const sourceQuote = useMemo(
+    () =>
+      invoice?.sourceQuoteId
+        ? quotes.find((q) => q.id === invoice.sourceQuoteId)
+        : undefined,
+    [quotes, invoice?.sourceQuoteId]
+  );
+
+  // Payment form state
+  const [payDate, setPayDate] = useState(getTodayIso());
+  const [payAmount, setPayAmount] = useState("");
+  const [payMode, setPayMode] = useState<PaymentMode>("UPI");
+  const [payNote, setPayNote] = useState("");
+  const [payError, setPayError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedType, setCopiedType] = useState<"wa" | "email" | null>(null);
+
+  if (!invoice || !financials) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
         <h1 className="text-lg font-semibold text-slate-900">
@@ -56,11 +135,72 @@ export default function InvoiceA4PreviewPage() {
     );
   }
 
+  const { totals, issuedCreditsPaise, paymentsReceivedPaise, balanceDuePaise, derivedStatus } =
+    financials;
+
+  const shareMessages = buildShareMessages({
+    businessName: businessProfile.businessName,
+    invoiceNumber: invoice.invoiceNumber,
+    balanceDuePaise,
+    dueDate: invoice.dueDate,
+    customerName: customer?.name,
+  });
+
+  const phoneDigits = (customer?.phone ?? "").replace(/\D/g, "");
+  const whatsappUrl = phoneDigits
+    ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(
+        shareMessages.whatsappText
+      )}`
+    : `https://wa.me/?text=${encodeURIComponent(shareMessages.whatsappText)}`;
+
+  const mailtoUrl = customer?.email
+    ? `mailto:${encodeURIComponent(
+        customer.email
+      )}?subject=${encodeURIComponent(
+        shareMessages.emailSubject
+      )}&body=${encodeURIComponent(shareMessages.emailBody)}`
+    : undefined;
+
+  const handleCopy = async (kind: "wa" | "email", text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedType(kind);
+      setTimeout(() => setCopiedType(null), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleRecordPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPayError("");
+    const amt = Number(payAmount);
+    if (!payAmount.trim() || Number.isNaN(amt) || amt <= 0) {
+      setPayError("Payment amount must be greater than zero.");
+      return;
+    }
+    const res = addPayment({
+      invoiceId: invoice.id,
+      paymentDate: payDate,
+      amountInr: Math.round(amt * 100) / 100,
+      mode: payMode,
+      note: payNote.trim(),
+    });
+    if (!res.ok) {
+      setPayError(res.error);
+      return;
+    }
+    setPayAmount("");
+    setPayNote("");
+  };
+
+  const qrAmountRupees = balanceDuePaise / 100;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Screen Toolbar (hidden when printing) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs print:hidden">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/invoices"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
@@ -73,14 +213,18 @@ export default function InvoiceA4PreviewPage() {
             {invoice.invoiceNumber}
           </span>
           <span
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-              invoice.status === "Sent"
-                ? "border-blue-200 bg-blue-50 text-blue-700"
-                : "border-slate-200 bg-slate-100 text-slate-700"
-            }`}
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[derivedStatus]}`}
           >
-            {invoice.status}
+            {derivedStatus}
           </span>
+          {sourceQuote && (
+            <Link
+              href={`/quotes/${sourceQuote.id}`}
+              className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 hover:underline"
+            >
+              From {sourceQuote.quoteNumber}
+            </Link>
+          )}
           {totals.reconciles && (
             <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -116,6 +260,235 @@ export default function InvoiceA4PreviewPage() {
             <span>Print / Save as PDF</span>
           </button>
         </div>
+      </div>
+
+      {/* Share & Payments Management Panels (hidden when printing) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 print:hidden">
+        {/* Share Panel */}
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-5">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Share Invoice Reminder (Demo — No Auto-Send)
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Shares current balance due:{" "}
+            <strong className="text-slate-800">
+              {formatInrFromPaise(balanceDuePaise, { showDecimals: true })}
+            </strong>
+          </p>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span>WhatsApp Share</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => handleCopy("wa", shareMessages.whatsappText)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>
+                {copiedType === "wa" ? "Copied!" : "Copy share text"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCopy("email", shareMessages.fullEmailCopy)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              <span>
+                {copiedType === "email" ? "Copied!" : "Copy email text"}
+              </span>
+            </button>
+
+            {mailtoUrl && (
+              <a
+                href={mailtoUrl}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                <span>Open Email</span>
+              </a>
+            )}
+          </div>
+        </section>
+
+        {/* Record Payment & Credit Notes Panel */}
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Payments &amp; Credit Notes
+            </h2>
+            <Link
+              href="/credit-notes/new"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
+            >
+              <FileMinus2 className="h-3.5 w-3.5" />
+              <span>New Credit Note</span>
+            </Link>
+          </div>
+
+          {payError && (
+            <div
+              role="alert"
+              className="mt-2 flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800"
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>{payError}</span>
+            </div>
+          )}
+
+          {invoice.status === "Draft" ? (
+            <p className="mt-2 text-xs text-slate-500">
+              Mark this invoice as Sent before recording payments.
+            </p>
+          ) : balanceDuePaise === 0 ? (
+            <p className="mt-2 text-xs font-medium text-emerald-700">
+              Invoice is settled in full (Balance Due: ₹0.00).
+            </p>
+          ) : (
+            <form
+              onSubmit={handleRecordPayment}
+              className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-5"
+            >
+              <input
+                type="number"
+                step="any"
+                value={payAmount}
+                onChange={(e) => {
+                  setPayError("");
+                  setPayAmount(e.target.value);
+                }}
+                placeholder={`Amount (max ₹${(balanceDuePaise / 100).toFixed(2)})`}
+                aria-label="Payment amount"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-2"
+              />
+              <select
+                value={payMode}
+                onChange={(e) => setPayMode(e.target.value as PaymentMode)}
+                aria-label="Payment mode"
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              >
+                {PAYMENT_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={payDate}
+                onChange={(e) => setPayDate(e.target.value)}
+                aria-label="Payment date"
+                className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                <span>Add</span>
+              </button>
+              <input
+                type="text"
+                value={payNote}
+                onChange={(e) => setPayNote(e.target.value)}
+                placeholder="Payment note / UTR (optional)"
+                aria-label="Payment note"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-5"
+              />
+            </form>
+          )}
+
+          {invoicePayments.length > 0 && (
+            <div className="mt-3 border-t border-slate-100 pt-2.5 space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Payment History
+              </p>
+              {invoicePayments.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between rounded bg-slate-50 px-2.5 py-1.5 text-xs"
+                >
+                  <span>
+                    <strong>
+                      {formatInrFromPaise(Math.round(p.amountInr * 100), {
+                        showDecimals: true,
+                      })}
+                    </strong>{" "}
+                    • {p.mode} • {formatDisplayDate(p.paymentDate)}
+                    {p.note ? ` (${p.note})` : ""}
+                  </span>
+                  {confirmDeleteId === p.id ? (
+                    <span className="inline-flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deletePayment(p.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(p.id)}
+                      className="text-slate-400 hover:text-rose-600"
+                      title="Delete payment"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {linkedCreditNotes.length > 0 && (
+            <div className="mt-3 border-t border-slate-100 pt-2.5 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Linked Credit Notes
+              </p>
+              {linkedCreditNotes.map(({ cn, totals: cnTotals }) => (
+                <div
+                  key={cn.id}
+                  className="flex items-center justify-between text-xs"
+                >
+                  <Link
+                    href={`/credit-notes/${cn.id}`}
+                    className="font-mono font-semibold text-indigo-600 hover:underline"
+                  >
+                    {cn.creditNoteNumber} ({cn.status})
+                  </Link>
+                  <span className="font-medium text-slate-700">
+                    -
+                    {formatInrFromPaise(cnTotals.grandTotalPaise, {
+                      showDecimals: true,
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* A4 Sheet Container */}
@@ -395,6 +768,41 @@ export default function InvoiceA4PreviewPage() {
                       })}
                     </dd>
                   </div>
+
+                  {issuedCreditsPaise > 0 && (
+                    <div className="flex justify-between text-indigo-700">
+                      <dt>Credit Notes Issued</dt>
+                      <dd>
+                        -
+                        {formatInrFromPaise(issuedCreditsPaise, {
+                          showDecimals: true,
+                        })}
+                      </dd>
+                    </div>
+                  )}
+
+                  {paymentsReceivedPaise > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <dt>Payments Received</dt>
+                      <dd>
+                        -
+                        {formatInrFromPaise(paymentsReceivedPaise, {
+                          showDecimals: true,
+                        })}
+                      </dd>
+                    </div>
+                  )}
+
+                  {(issuedCreditsPaise > 0 || paymentsReceivedPaise > 0) && (
+                    <div className="flex items-baseline justify-between border-t border-slate-200 pt-2 text-sm font-bold text-slate-900">
+                      <dt>Balance Due</dt>
+                      <dd>
+                        {formatInrFromPaise(balanceDuePaise, {
+                          showDecimals: true,
+                        })}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               </div>
             </section>
@@ -440,12 +848,23 @@ export default function InvoiceA4PreviewPage() {
               </div>
 
               <div className="sm:col-span-3 flex justify-start sm:justify-center">
-                <UpiQrCode
-                  upiId={businessProfile.upiId}
-                  payeeName={businessProfile.businessName}
-                  amountRupees={totals.grandTotalRupees}
-                  invoiceNumber={invoice.invoiceNumber}
-                />
+                {balanceDuePaise > 0 ? (
+                  <UpiQrCode
+                    upiId={businessProfile.upiId}
+                    payeeName={businessProfile.businessName}
+                    amountRupees={qrAmountRupees}
+                    invoiceNumber={invoice.invoiceNumber}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-center">
+                    <p className="text-xs font-bold text-emerald-700">
+                      PAID IN FULL
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-emerald-600">
+                      No balance due
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="sm:col-span-4 flex flex-col justify-between sm:items-end sm:text-right">

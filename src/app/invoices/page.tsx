@@ -12,44 +12,68 @@ import {
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 import {
-  calculateInvoiceTotals,
+  computeInvoiceFinancials,
   formatDisplayDate,
   formatInrFromPaise,
 } from "@/lib/gst";
-import { InvoiceStatus } from "@/types/invoice";
+import { DerivedInvoiceStatus } from "@/types/invoice";
 
-const STATUS_BADGE: Record<InvoiceStatus, string> = {
+const STATUS_BADGE: Record<DerivedInvoiceStatus, string> = {
   Draft: "bg-slate-100 text-slate-700 border-slate-200",
   Sent: "bg-blue-50 text-blue-700 border-blue-200",
+  "Partially Paid": "bg-amber-50 text-amber-700 border-amber-200",
+  Paid: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  Overdue: "bg-rose-50 text-rose-700 border-rose-200",
 };
 
+const FILTER_OPTIONS: Array<"All" | DerivedInvoiceStatus> = [
+  "All",
+  "Draft",
+  "Sent",
+  "Partially Paid",
+  "Paid",
+  "Overdue",
+];
+
 export default function InvoicesPage() {
-  const { businessProfile, customers, invoices, markInvoiceAsSent } =
-    useDemoStore();
+  const {
+    businessProfile,
+    customers,
+    invoices,
+    creditNotes,
+    payments,
+    markInvoiceAsSent,
+  } = useDemoStore();
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"All" | InvoiceStatus>("All");
+  const [statusFilter, setStatusFilter] = useState<
+    "All" | DerivedInvoiceStatus
+  >("All");
 
   const enrichedInvoices = useMemo(() => {
     return invoices.map((inv) => {
       const customer = customers.find((c) => c.id === inv.customerId);
-      const totals = calculateInvoiceTotals({
-        lines: inv.lines,
+      const financials = computeInvoiceFinancials({
+        invoice: inv,
         businessState: businessProfile.state,
         customerState: customer?.state ?? businessProfile.state,
-        taxType: inv.taxType,
+        creditNotes,
+        payments,
       });
       return {
         invoice: inv,
         customer,
-        grandTotalPaise: totals.grandTotalPaise,
+        financials,
       };
     });
-  }, [invoices, customers, businessProfile.state]);
+  }, [invoices, customers, businessProfile.state, creditNotes, payments]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return enrichedInvoices.filter(({ invoice, customer }) => {
-      if (statusFilter !== "All" && invoice.status !== statusFilter) {
+    return enrichedInvoices.filter(({ invoice, customer, financials }) => {
+      if (
+        statusFilter !== "All" &&
+        financials.derivedStatus !== statusFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -74,8 +98,8 @@ export default function InvoicesPage() {
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Create GST invoices, edit drafts, mark as sent, and open A4 print
-            previews.
+            Create GST invoices, edit drafts, mark as sent, record payments, and
+            open A4 print previews.
           </p>
         </div>
 
@@ -89,7 +113,7 @@ export default function InvoicesPage() {
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative flex-1 max-w-md">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -102,13 +126,13 @@ export default function InvoicesPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-medium">
-            {(["All", "Draft", "Sent"] as const).map((status) => (
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-medium">
+            {FILTER_OPTIONS.map((status) => (
               <button
                 key={status}
                 type="button"
                 onClick={() => setStatusFilter(status)}
-                className={`rounded-md px-3 py-1.5 transition ${
+                className={`rounded-md px-2.5 py-1.5 transition ${
                   statusFilter === status
                     ? "bg-white text-blue-700 shadow-xs font-semibold"
                     : "text-slate-600 hover:text-slate-900"
@@ -135,19 +159,19 @@ export default function InvoicesPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-5 py-3">Invoice #</th>
-                  <th className="px-5 py-3">Customer</th>
-                  <th className="px-5 py-3">Date</th>
-                  <th className="px-5 py-3">Due Date</th>
-                  <th className="px-5 py-3 text-right">Total</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3">Invoice #</th>
+                  <th className="px-4 py-3">Customer</th>
+                  <th className="px-4 py-3">Due Date</th>
+                  <th className="px-4 py-3 text-right">Total</th>
+                  <th className="px-4 py-3 text-right">Balance Due</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map(({ invoice, customer, grandTotalPaise }) => (
+                {filtered.map(({ invoice, customer, financials }) => (
                   <tr key={invoice.id} className="hover:bg-slate-50/60">
-                    <td className="whitespace-nowrap px-5 py-3.5 font-mono text-xs font-semibold text-blue-600">
+                    <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-semibold text-blue-600">
                       <Link
                         href={`/invoices/${invoice.id}`}
                         className="hover:underline"
@@ -155,31 +179,38 @@ export default function InvoicesPage() {
                         {invoice.invoiceNumber}
                       </Link>
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-4 py-3.5">
                       <div className="font-medium text-slate-900">
                         {customer?.businessName ?? "Unknown Customer"}
                       </div>
                       <div className="text-xs text-slate-500">
-                        {customer?.name ?? "—"} • {customer?.state ?? "—"}
+                        {customer?.name ?? "—"} •{" "}
+                        {formatDisplayDate(invoice.invoiceDate)}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">
-                      {formatDisplayDate(invoice.invoiceDate)}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">
                       {formatDisplayDate(invoice.dueDate)}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-right font-semibold text-slate-900">
-                      {formatInrFromPaise(grandTotalPaise, { showDecimals: false })}
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right text-slate-700">
+                      {formatInrFromPaise(financials.totals.grandTotalPaise, {
+                        showDecimals: false,
+                      })}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5">
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold text-slate-900">
+                      {invoice.status === "Draft"
+                        ? "—"
+                        : formatInrFromPaise(financials.balanceDuePaise, {
+                            showDecimals: false,
+                          })}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5">
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[invoice.status]}`}
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[financials.derivedStatus]}`}
                       >
-                        {invoice.status}
+                        {financials.derivedStatus}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <Link
                           href={`/invoices/${invoice.id}`}

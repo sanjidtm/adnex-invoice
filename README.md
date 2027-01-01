@@ -2,7 +2,7 @@
 
 Original GST invoice generator by ADNEX for small businesses, agencies, and consultants in India who send proper A4 invoices and get paid by bank transfer or UPI.
 
-> Status: **Milestone 2 complete** (GST invoice core with A4 preview & local demo UPI QR — fictional demo data only, in-memory state, no database yet). Awaiting preview verdict before Milestone 3.
+> Status: **Milestone 3 complete** (Quotes, credit notes, recurring templates, payments/dues, and WhatsApp/email share — fictional demo data only, in-memory state, no database yet). Awaiting preview verdict before Milestone 4.
 
 ## Run locally (Windows)
 

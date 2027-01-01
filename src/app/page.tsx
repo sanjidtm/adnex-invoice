@@ -4,85 +4,137 @@ import React, { useMemo } from "react";
 import Link from "next/link";
 import {
   IndianRupee,
+  FileMinus2,
+  CheckCircle2,
   Clock,
+  AlertTriangle,
   FileText,
-  Send,
-  Building2,
-  Users,
-  Package,
+  FileSpreadsheet,
+  Wallet,
   FilePlus2,
   ArrowRight,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 import {
-  calculateInvoiceTotals,
+  computeInvoiceFinancials,
   formatDisplayDate,
   formatInrFromPaise,
 } from "@/lib/gst";
-import { InvoiceStatus } from "@/types/invoice";
+import { DerivedInvoiceStatus } from "@/types/invoice";
 
-const STATUS_BADGE_CLASSES: Record<InvoiceStatus, string> = {
+const STATUS_BADGE_CLASSES: Record<DerivedInvoiceStatus, string> = {
   Draft: "bg-slate-100 text-slate-700 border-slate-200",
   Sent: "bg-blue-50 text-blue-700 border-blue-200",
+  "Partially Paid": "bg-amber-50 text-amber-700 border-amber-200",
+  Paid: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  Overdue: "bg-rose-50 text-rose-700 border-rose-200",
 };
 
 export default function DashboardPage() {
-  const { businessProfile, customers, items, invoices } = useDemoStore();
+  const {
+    businessProfile,
+    customers,
+    items,
+    invoices,
+    creditNotes,
+    payments,
+    quotes,
+  } = useDemoStore();
 
   const invoiceSummaries = useMemo(() => {
     return invoices.map((inv) => {
       const customer = customers.find((c) => c.id === inv.customerId);
-      const totals = calculateInvoiceTotals({
-        lines: inv.lines,
+      const financials = computeInvoiceFinancials({
+        invoice: inv,
         businessState: businessProfile.state,
         customerState: customer?.state ?? businessProfile.state,
-        taxType: inv.taxType,
+        creditNotes,
+        payments,
       });
       return {
         invoice: inv,
         customer,
-        grandTotalPaise: totals.grandTotalPaise,
+        financials,
       };
     });
-  }, [invoices, customers, businessProfile.state]);
+  }, [invoices, customers, businessProfile.state, creditNotes, payments]);
 
-  const totalInvoicedPaise = invoiceSummaries.reduce(
-    (sum, entry) => sum + entry.grandTotalPaise,
+  // Sent and later statuses only (Drafts excluded from invoiced/due totals)
+  const activeSummaries = invoiceSummaries.filter(
+    (s) => s.financials.derivedStatus !== "Draft"
+  );
+
+  const totalInvoicedPaise = activeSummaries.reduce(
+    (sum, s) => sum + s.financials.totals.grandTotalPaise,
     0
   );
-  // Milestone 2: payments are Milestone 3, so amount due equals total invoiced.
-  const amountDuePaise = totalInvoicedPaise;
-  const draftCount = invoices.filter((inv) => inv.status === "Draft").length;
-  const sentCount = invoices.filter((inv) => inv.status === "Sent").length;
+  const totalCreditsPaise = activeSummaries.reduce(
+    (sum, s) => sum + s.financials.issuedCreditsPaise,
+    0
+  );
+  const totalReceivedPaise = activeSummaries.reduce(
+    (sum, s) => sum + s.financials.paymentsReceivedPaise,
+    0
+  );
+  const totalDuePaise = activeSummaries.reduce(
+    (sum, s) => sum + s.financials.balanceDuePaise,
+    0
+  );
+  const overdueSummaries = activeSummaries.filter(
+    (s) => s.financials.derivedStatus === "Overdue"
+  );
+  const overdueAmountPaise = overdueSummaries.reduce(
+    (sum, s) => sum + s.financials.balanceDuePaise,
+    0
+  );
+
+  const reconciles =
+    totalInvoicedPaise - totalCreditsPaise - totalReceivedPaise ===
+    totalDuePaise;
 
   const summaryCards = [
     {
-      label: "Total Invoiced (Demo)",
+      label: "Total Invoiced (Sent+)",
       value: formatInrFromPaise(totalInvoicedPaise, { showDecimals: false }),
-      subtext: `${invoices.length} demo invoice${invoices.length === 1 ? "" : "s"}`,
+      subtext: `${activeSummaries.length} sent/active (drafts excluded)`,
       icon: IndianRupee,
       accent: "bg-blue-50 text-blue-600",
     },
     {
-      label: "Amount Due (Demo)",
-      value: formatInrFromPaise(amountDuePaise, { showDecimals: false }),
-      subtext: "Equals total (payments in M3)",
+      label: "Credit Notes Issued",
+      value: formatInrFromPaise(totalCreditsPaise, { showDecimals: false }),
+      subtext: `${creditNotes.filter((c) => c.status === "Issued").length} issued CN`,
+      icon: FileMinus2,
+      accent: "bg-indigo-50 text-indigo-600",
+    },
+    {
+      label: "Amount Received",
+      value: formatInrFromPaise(totalReceivedPaise, { showDecimals: false }),
+      subtext: `${payments.length} payment${payments.length === 1 ? "" : "s"} recorded`,
+      icon: CheckCircle2,
+      accent: "bg-emerald-50 text-emerald-600",
+    },
+    {
+      label: "Amount Due",
+      value: formatInrFromPaise(totalDuePaise, { showDecimals: false }),
+      subtext: reconciles
+        ? "Invoiced − Credits − Received"
+        : "Reconciliation check",
       icon: Clock,
       accent: "bg-amber-50 text-amber-600",
     },
     {
-      label: "Draft Invoices",
-      value: String(draftCount),
-      subtext: "Ready to review or send",
-      icon: FileText,
-      accent: "bg-slate-100 text-slate-600",
-    },
-    {
-      label: "Sent Invoices",
-      value: String(sentCount),
-      subtext: "Marked as sent in session",
-      icon: Send,
-      accent: "bg-emerald-50 text-emerald-600",
+      label: "Overdue",
+      value: `${overdueSummaries.length} (${formatInrFromPaise(
+        overdueAmountPaise,
+        { showDecimals: false }
+      )})`,
+      subtext:
+        overdueSummaries.length === 0
+          ? "No overdue demo bills"
+          : "Past due date with balance > 0",
+      icon: AlertTriangle,
+      accent: "bg-rose-50 text-rose-600",
     },
   ];
 
@@ -104,8 +156,8 @@ export default function DashboardPage() {
             <span className="font-medium text-slate-800">
               {businessProfile.businessName}
             </span>{" "}
-            ({businessProfile.state}) • {customers.length} demo customers •{" "}
-            {items.length} demo items
+            ({businessProfile.state}) • {customers.length} customers •{" "}
+            {items.length} items • {quotes.length} quotes
           </p>
         </div>
 
@@ -120,28 +172,30 @@ export default function DashboardPage() {
 
       {/* Summary Cards */}
       <section aria-label="Demo Financial Summary">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {summaryCards.map((card) => {
             const Icon = card.icon;
             return (
               <div
                 key={card.label}
-                className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+                className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
               >
-                <div className="flex items-start justify-between">
-                  <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
                     <p className="text-xs font-medium text-slate-500">
                       {card.label}
                     </p>
-                    <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+                    <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
                       {card.value}
                     </p>
                   </div>
-                  <div className={`rounded-lg p-2.5 ${card.accent}`}>
-                    <Icon className="h-5 w-5" />
+                  <div className={`shrink-0 rounded-lg p-2 ${card.accent}`}>
+                    <Icon className="h-4 w-4" />
                   </div>
                 </div>
-                <p className="mt-3 text-xs text-slate-500">{card.subtext}</p>
+                <p className="mt-2.5 text-[11px] text-slate-500">
+                  {card.subtext}
+                </p>
               </div>
             );
           })}
@@ -158,8 +212,8 @@ export default function DashboardPage() {
                 Recent Invoices (Demo Data)
               </h2>
               <p className="text-xs text-slate-500">
-                Synced with your in-session invoices — click any row for A4
-                preview
+                Live derived status &amp; balance due — click any row for A4
+                preview &amp; payments
               </p>
             </div>
             <Link
@@ -177,14 +231,15 @@ export default function DashboardPage() {
                   <th className="px-5 py-3">Invoice #</th>
                   <th className="px-5 py-3">Customer</th>
                   <th className="px-5 py-3">Due Date</th>
-                  <th className="px-5 py-3 text-right">Amount</th>
+                  <th className="px-5 py-3 text-right">Total</th>
+                  <th className="px-5 py-3 text-right">Balance Due</th>
                   <th className="px-5 py-3">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {invoiceSummaries.slice(0, 6).map(({ invoice, customer, grandTotalPaise }) => (
+                {invoiceSummaries.slice(0, 6).map(({ invoice, customer, financials }) => (
                   <tr key={invoice.id} className="hover:bg-slate-50/60">
-                    <td className="whitespace-nowrap px-5 py-3.5 font-medium text-blue-600">
+                    <td className="whitespace-nowrap px-5 py-3.5 font-mono text-xs font-semibold text-blue-600">
                       <Link
                         href={`/invoices/${invoice.id}`}
                         className="hover:underline"
@@ -204,14 +259,23 @@ export default function DashboardPage() {
                     <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">
                       {formatDisplayDate(invoice.dueDate)}
                     </td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-right text-slate-700">
+                      {formatInrFromPaise(financials.totals.grandTotalPaise, {
+                        showDecimals: false,
+                      })}
+                    </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-right font-semibold text-slate-900">
-                      {formatInrFromPaise(grandTotalPaise, { showDecimals: false })}
+                      {invoice.status === "Draft"
+                        ? "—"
+                        : formatInrFromPaise(financials.balanceDuePaise, {
+                            showDecimals: false,
+                          })}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5">
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[invoice.status]}`}
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[financials.derivedStatus]}`}
                       >
-                        {invoice.status}
+                        {financials.derivedStatus}
                       </span>
                     </td>
                   </tr>
@@ -228,7 +292,7 @@ export default function DashboardPage() {
               Quick Actions
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Create GST invoices or manage demo masters
+              Documents, payments, and dues workflows
             </p>
 
             <div className="mt-4 space-y-2.5">
@@ -244,6 +308,39 @@ export default function DashboardPage() {
               </Link>
 
               <Link
+                href="/quotes"
+                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
+              >
+                <span className="flex items-center gap-3">
+                  <FileSpreadsheet className="h-4 w-4 text-blue-600" />
+                  <span>Quotes &amp; Convert</span>
+                </span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
+              </Link>
+
+              <Link
+                href="/payments"
+                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
+              >
+                <span className="flex items-center gap-3">
+                  <Wallet className="h-4 w-4 text-blue-600" />
+                  <span>Payments &amp; Dues</span>
+                </span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
+              </Link>
+
+              <Link
+                href="/credit-notes"
+                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
+              >
+                <span className="flex items-center gap-3">
+                  <FileMinus2 className="h-4 w-4 text-blue-600" />
+                  <span>Credit Notes</span>
+                </span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
+              </Link>
+
+              <Link
                 href="/invoices"
                 className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
               >
@@ -253,48 +350,15 @@ export default function DashboardPage() {
                 </span>
                 <ArrowRight className="h-4 w-4 text-slate-400" />
               </Link>
-
-              <Link
-                href="/customers"
-                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
-              >
-                <span className="flex items-center gap-3">
-                  <Users className="h-4 w-4 text-blue-600" />
-                  <span>Manage Customers</span>
-                </span>
-                <ArrowRight className="h-4 w-4 text-slate-400" />
-              </Link>
-
-              <Link
-                href="/items"
-                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
-              >
-                <span className="flex items-center gap-3">
-                  <Package className="h-4 w-4 text-blue-600" />
-                  <span>Manage Items &amp; Services</span>
-                </span>
-                <ArrowRight className="h-4 w-4 text-slate-400" />
-              </Link>
-
-              <Link
-                href="/business-profile"
-                className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 transition hover:border-blue-300 hover:bg-blue-50/50"
-              >
-                <span className="flex items-center gap-3">
-                  <Building2 className="h-4 w-4 text-blue-600" />
-                  <span>Edit Business Profile</span>
-                </span>
-                <ArrowRight className="h-4 w-4 text-slate-400" />
-              </Link>
             </div>
           </div>
 
           <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-xs text-blue-900">
-            <p className="font-semibold">Milestone 2 Scope</p>
+            <p className="font-semibold">Milestone 3 Scope</p>
             <p className="mt-1 leading-relaxed text-blue-800">
-              Includes GST invoice creation/editing, CGST/SGST vs IGST split,
-              No-GST &amp; Reverse Charge modes, round-off, Indian amount in
-              words, A4 print view, and local demo UPI QR.
+              Includes Quotes (with Convert to Invoice), Credit Notes, Recurring
+              Templates, Payments &amp; Dues tracking, and WhatsApp/Email share
+              helpers. All data remains in session memory.
             </p>
           </div>
         </section>
