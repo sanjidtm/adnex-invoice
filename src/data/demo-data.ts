@@ -186,312 +186,341 @@ function relDate(offsetDays: number): string {
   return `${y}-${m}-${day}`;
 }
 
-export const SEED_INVOICES: Invoice[] = [
-  {
-    id: "inv-2605",
-    invoiceNumber: "INV-2605",
-    customerId: "cust-1",
-    invoiceDate: relDate(-2),
-    dueDate: relDate(13),
-    taxType: "regular",
-    lines: [
-      {
-        id: "line-2605-1",
-        itemId: "item-2",
-        description: "Next.js Web Application Development",
-        hsnSac: "998314",
-        quantity: 1,
-        unit: "Project",
-        rateInr: 45000,
-        discountInr: 0,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Milestone web portal delivery (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Sent",
-    createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-  },
-  {
-    id: "inv-2604",
-    invoiceNumber: "INV-2604",
-    customerId: "cust-3",
-    invoiceDate: relDate(-10),
-    dueDate: relDate(5),
-    taxType: "regular",
-    lines: [
-      {
-        id: "line-2604-1",
-        itemId: "item-1",
-        description: "Brand Identity & Logo Design",
-        hsnSac: "998391",
-        quantity: 1,
-        unit: "Project",
-        rateInr: 25000,
-        discountInr: 1500,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Interstate IGST partially paid demo invoice.",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Sent",
-    createdAt: new Date(Date.now() - 10 * 86400000).toISOString(),
-  },
-  {
-    id: "inv-2603",
-    invoiceNumber: "INV-2603",
-    customerId: "cust-4",
-    invoiceDate: relDate(-27),
-    dueDate: relDate(-12),
-    taxType: "no_gst",
-    lines: [
-      {
-        id: "line-2603-1",
-        itemId: "item-6",
-        description: "Educational Workshop Facilitation",
-        hsnSac: "999293",
-        quantity: 1,
-        unit: "Days",
-        rateInr: 12000,
-        discountInr: 0,
-        gstSlab: 0,
-      },
-    ],
-    notes: "No-GST overdue demo invoice.",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Sent",
-    createdAt: new Date(Date.now() - 27 * 86400000).toISOString(),
-  },
-  {
-    id: "inv-2602",
-    invoiceNumber: "INV-2602",
-    customerId: "cust-2",
-    invoiceDate: relDate(-35),
-    dueDate: relDate(-20),
-    taxType: "regular",
-    lines: [
-      {
-        id: "line-2602-1",
-        itemId: "item-4",
-        description: "UI/UX Consulting & Wireframing",
-        hsnSac: "998313",
-        quantity: 5,
-        unit: "Hrs",
-        rateInr: 2000,
-        discountInr: 0,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Settled in full (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Sent",
-    createdAt: new Date(Date.now() - 35 * 86400000).toISOString(),
-  },
-  {
-    id: "inv-2601",
-    invoiceNumber: "INV-2601",
-    customerId: "cust-6",
-    invoiceDate: relDate(-1),
-    dueDate: relDate(14),
-    taxType: "regular",
-    lines: [
-      {
-        id: "line-2601-1",
-        itemId: "item-5",
-        description: "Print Brochure Layout (A4 Tri-fold)",
-        hsnSac: "998912",
-        quantity: 1,
-        unit: "Nos",
-        rateInr: 4500,
-        discountInr: 0,
-        gstSlab: 12,
-      },
-    ],
-    notes: "Draft invoice awaiting review (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Draft",
-    createdAt: new Date(Date.now() - 1 * 86400000).toISOString(),
-  },
-];
+function currentMonthPastOrToday(daysBack: number): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const targetDay = Math.max(1, d.getDate() - daysBack);
+  return `${y}-${m}-${String(targetDay).padStart(2, "0")}`;
+}
 
-export const SEED_QUOTES: Quote[] = [
-  {
-    id: "qt-2603",
-    quoteNumber: "QT-2603",
-    customerId: "cust-2",
-    quoteDate: relDate(-4),
-    validTill: relDate(26),
-    taxType: "regular",
-    lines: [
-      {
-        id: "qline-2603-1",
-        itemId: "item-2",
-        description: "Next.js Web Application Development",
-        hsnSac: "998314",
-        quantity: 1,
-        unit: "Project",
-        rateInr: 45000,
-        discountInr: 2000,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Booking portal revamp proposal (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Accepted",
-    createdAt: new Date(Date.now() - 4 * 86400000).toISOString(),
-  },
-  {
-    id: "qt-2602",
-    quoteNumber: "QT-2602",
-    customerId: "cust-5",
-    quoteDate: relDate(-12),
-    validTill: relDate(18),
-    taxType: "regular",
-    lines: [
-      {
-        id: "qline-2602-1",
-        itemId: "item-4",
-        description: "UI/UX Consulting & Wireframing",
-        hsnSac: "998313",
-        quantity: 10,
-        unit: "Hrs",
-        rateInr: 1800,
-        discountInr: 0,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Interstate IGST quote (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Sent",
-    createdAt: new Date(Date.now() - 12 * 86400000).toISOString(),
-  },
-  {
-    id: "qt-2601",
-    quoteNumber: "QT-2601",
-    customerId: "cust-6",
-    quoteDate: relDate(-20),
-    validTill: relDate(10),
-    taxType: "regular",
-    lines: [
-      {
-        id: "qline-2601-1",
-        itemId: "item-5",
-        description: "Print Brochure Layout (A4 Tri-fold)",
-        hsnSac: "998912",
-        quantity: 2,
-        unit: "Nos",
-        rateInr: 4500,
-        discountInr: 0,
-        gstSlab: 12,
-      },
-    ],
-    notes: "Catalog design draft quote (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Draft",
-    createdAt: new Date(Date.now() - 20 * 86400000).toISOString(),
-  },
-];
+export function getSeedInvoices(): Invoice[] {
+  return [
+    {
+      id: "inv-2605",
+      invoiceNumber: "INV-2605",
+      customerId: "cust-1",
+      invoiceDate: currentMonthPastOrToday(0),
+      dueDate: relDate(15),
+      taxType: "regular",
+      lines: [
+        {
+          id: "line-2605-1",
+          itemId: "item-2",
+          description: "Next.js Web Application Development",
+          hsnSac: "998314",
+          quantity: 1,
+          unit: "Project",
+          rateInr: 45000,
+          discountInr: 0,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Milestone web portal delivery (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Sent",
+      createdAt: new Date(Date.now() - 1 * 3600000).toISOString(),
+    },
+    {
+      id: "inv-2604",
+      invoiceNumber: "INV-2604",
+      customerId: "cust-3",
+      invoiceDate: currentMonthPastOrToday(2),
+      dueDate: relDate(10),
+      taxType: "regular",
+      lines: [
+        {
+          id: "line-2604-1",
+          itemId: "item-1",
+          description: "Brand Identity & Logo Design",
+          hsnSac: "998391",
+          quantity: 1,
+          unit: "Project",
+          rateInr: 25000,
+          discountInr: 1500,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Interstate IGST partially paid demo invoice.",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Sent",
+      createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+    },
+    {
+      id: "inv-2603",
+      invoiceNumber: "INV-2603",
+      customerId: "cust-4",
+      invoiceDate: relDate(-27),
+      dueDate: relDate(-12),
+      taxType: "no_gst",
+      lines: [
+        {
+          id: "line-2603-1",
+          itemId: "item-6",
+          description: "Educational Workshop Facilitation",
+          hsnSac: "999293",
+          quantity: 1,
+          unit: "Days",
+          rateInr: 12000,
+          discountInr: 0,
+          gstSlab: 0,
+        },
+      ],
+      notes: "No-GST overdue demo invoice.",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Sent",
+      createdAt: new Date(Date.now() - 27 * 86400000).toISOString(),
+    },
+    {
+      id: "inv-2602",
+      invoiceNumber: "INV-2602",
+      customerId: "cust-2",
+      invoiceDate: relDate(-35),
+      dueDate: relDate(-20),
+      taxType: "regular",
+      lines: [
+        {
+          id: "line-2602-1",
+          itemId: "item-4",
+          description: "UI/UX Consulting & Wireframing",
+          hsnSac: "998313",
+          quantity: 5,
+          unit: "Hrs",
+          rateInr: 2000,
+          discountInr: 0,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Settled in full (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Sent",
+      createdAt: new Date(Date.now() - 35 * 86400000).toISOString(),
+    },
+    {
+      id: "inv-2601",
+      invoiceNumber: "INV-2601",
+      customerId: "cust-6",
+      invoiceDate: currentMonthPastOrToday(1),
+      dueDate: relDate(14),
+      taxType: "regular",
+      lines: [
+        {
+          id: "line-2601-1",
+          itemId: "item-5",
+          description: "Print Brochure Layout (A4 Tri-fold)",
+          hsnSac: "998912",
+          quantity: 1,
+          unit: "Nos",
+          rateInr: 4500,
+          discountInr: 0,
+          gstSlab: 12,
+        },
+      ],
+      notes: "Draft invoice awaiting review (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Draft",
+      createdAt: new Date(Date.now() - 1 * 86400000).toISOString(),
+    },
+  ];
+}
 
-export const SEED_CREDIT_NOTES: CreditNote[] = [
-  {
-    id: "cn-2601",
-    creditNoteNumber: "CN-2601",
-    invoiceId: "inv-2604",
-    creditDate: relDate(-3),
-    reason: "Demo scope adjustment (draft credit note)",
-    taxType: "regular",
-    lines: [
-      {
-        id: "cnline-2601-1",
-        itemId: "item-1",
-        description: "Brand Identity & Logo Design",
-        hsnSac: "998391",
-        quantity: 1,
-        unit: "Project",
-        rateInr: 2000,
-        discountInr: 0,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Draft credit note — not yet issued.",
-    status: "Draft",
-    createdAt: new Date(Date.now() - 3 * 86400000).toISOString(),
-  },
-];
+export const SEED_INVOICES: Invoice[] = getSeedInvoices();
 
-export const SEED_RECURRING_TEMPLATES: RecurringTemplate[] = [
-  {
-    id: "rec-1",
-    name: "Malabar Spice — Monthly Cloud Maintenance",
-    customerId: "cust-1",
-    frequency: "Monthly",
-    nextInvoiceDate: relDate(5),
-    taxType: "regular",
-    lines: [
-      {
-        id: "recline-1-1",
-        itemId: "item-3",
-        description: "Monthly Website & Cloud Maintenance",
-        hsnSac: "998316",
-        quantity: 1,
-        unit: "Months",
-        rateInr: 6500,
-        discountInr: 0,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Recurring monthly retainer (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Active",
-    createdAt: new Date(Date.now() - 30 * 86400000).toISOString(),
-  },
-  {
-    id: "rec-2",
-    name: "Vembanad Eco Stays — Quarterly UI Review",
-    customerId: "cust-2",
-    frequency: "Quarterly",
-    nextInvoiceDate: relDate(30),
-    taxType: "regular",
-    lines: [
-      {
-        id: "recline-2-1",
-        itemId: "item-4",
-        description: "UI/UX Consulting & Wireframing",
-        hsnSac: "998313",
-        quantity: 4,
-        unit: "Hrs",
-        rateInr: 1800,
-        discountInr: 0,
-        gstSlab: 18,
-      },
-    ],
-    notes: "Paused quarterly template (demo).",
-    terms: SEED_BUSINESS_PROFILE.invoiceTerms,
-    status: "Paused",
-    createdAt: new Date(Date.now() - 30 * 86400000).toISOString(),
-  },
-];
+export function getSeedQuotes(): Quote[] {
+  return [
+    {
+      id: "qt-2603",
+      quoteNumber: "QT-2603",
+      customerId: "cust-2",
+      quoteDate: currentMonthPastOrToday(1),
+      validTill: relDate(26),
+      taxType: "regular",
+      lines: [
+        {
+          id: "qline-2603-1",
+          itemId: "item-2",
+          description: "Next.js Web Application Development",
+          hsnSac: "998314",
+          quantity: 1,
+          unit: "Project",
+          rateInr: 45000,
+          discountInr: 2000,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Booking portal revamp proposal (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Accepted",
+      createdAt: new Date(Date.now() - 4 * 86400000).toISOString(),
+    },
+    {
+      id: "qt-2602",
+      quoteNumber: "QT-2602",
+      customerId: "cust-5",
+      quoteDate: relDate(-12),
+      validTill: relDate(18),
+      taxType: "regular",
+      lines: [
+        {
+          id: "qline-2602-1",
+          itemId: "item-4",
+          description: "UI/UX Consulting & Wireframing",
+          hsnSac: "998313",
+          quantity: 10,
+          unit: "Hrs",
+          rateInr: 1800,
+          discountInr: 0,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Interstate IGST quote (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Sent",
+      createdAt: new Date(Date.now() - 12 * 86400000).toISOString(),
+    },
+    {
+      id: "qt-2601",
+      quoteNumber: "QT-2601",
+      customerId: "cust-6",
+      quoteDate: relDate(-20),
+      validTill: relDate(10),
+      taxType: "regular",
+      lines: [
+        {
+          id: "qline-2601-1",
+          itemId: "item-5",
+          description: "Print Brochure Layout (A4 Tri-fold)",
+          hsnSac: "998912",
+          quantity: 2,
+          unit: "Nos",
+          rateInr: 4500,
+          discountInr: 0,
+          gstSlab: 12,
+        },
+      ],
+      notes: "Catalog design draft quote (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Draft",
+      createdAt: new Date(Date.now() - 20 * 86400000).toISOString(),
+    },
+  ];
+}
 
-export const SEED_PAYMENTS: Payment[] = [
-  {
-    id: "pay-demo-1",
-    invoiceId: "inv-2604",
-    paymentDate: relDate(-5),
-    amountInr: 10000,
-    mode: "UPI",
-    note: "Advance UPI receipt (demo)",
-    createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
-  },
-  {
-    id: "pay-demo-2",
-    invoiceId: "inv-2602",
-    paymentDate: relDate(-22),
-    amountInr: 11800,
-    mode: "Bank Transfer",
-    note: "Full NEFT settlement (demo)",
-    createdAt: new Date(Date.now() - 22 * 86400000).toISOString(),
-  },
-];
+export const SEED_QUOTES: Quote[] = getSeedQuotes();
+
+export function getSeedCreditNotes(): CreditNote[] {
+  return [
+    {
+      id: "cn-2601",
+      creditNoteNumber: "CN-2601",
+      invoiceId: "inv-2604",
+      creditDate: currentMonthPastOrToday(0),
+      reason: "Demo scope adjustment (issued credit note)",
+      taxType: "regular",
+      lines: [
+        {
+          id: "cnline-2601-1",
+          itemId: "item-1",
+          description: "Brand Identity & Logo Design",
+          hsnSac: "998391",
+          quantity: 1,
+          unit: "Project",
+          rateInr: 2000,
+          discountInr: 0,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Issued credit note against INV-2604 (interstate IGST).",
+      status: "Issued",
+      createdAt: new Date().toISOString(),
+    },
+  ];
+}
+
+export const SEED_CREDIT_NOTES: CreditNote[] = getSeedCreditNotes();
+
+export function getSeedRecurringTemplates(): RecurringTemplate[] {
+  return [
+    {
+      id: "rec-1",
+      name: "Malabar Spice — Monthly Cloud Maintenance",
+      customerId: "cust-1",
+      frequency: "Monthly",
+      nextInvoiceDate: relDate(5),
+      taxType: "regular",
+      lines: [
+        {
+          id: "recline-1-1",
+          itemId: "item-3",
+          description: "Monthly Website & Cloud Maintenance",
+          hsnSac: "998316",
+          quantity: 1,
+          unit: "Months",
+          rateInr: 6500,
+          discountInr: 0,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Recurring monthly retainer (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Active",
+      createdAt: new Date(Date.now() - 30 * 86400000).toISOString(),
+    },
+    {
+      id: "rec-2",
+      name: "Vembanad Eco Stays — Quarterly UI Review",
+      customerId: "cust-2",
+      frequency: "Quarterly",
+      nextInvoiceDate: relDate(30),
+      taxType: "regular",
+      lines: [
+        {
+          id: "recline-2-1",
+          itemId: "item-4",
+          description: "UI/UX Consulting & Wireframing",
+          hsnSac: "998313",
+          quantity: 4,
+          unit: "Hrs",
+          rateInr: 1800,
+          discountInr: 0,
+          gstSlab: 18,
+        },
+      ],
+      notes: "Paused quarterly template (demo).",
+      terms: SEED_BUSINESS_PROFILE.invoiceTerms,
+      status: "Paused",
+      createdAt: new Date(Date.now() - 30 * 86400000).toISOString(),
+    },
+  ];
+}
+
+export const SEED_RECURRING_TEMPLATES: RecurringTemplate[] =
+  getSeedRecurringTemplates();
+
+export function getSeedPayments(): Payment[] {
+  return [
+    {
+      id: "pay-demo-1",
+      invoiceId: "inv-2604",
+      paymentDate: currentMonthPastOrToday(0),
+      amountInr: 10000,
+      mode: "UPI",
+      note: "Advance UPI receipt (demo)",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "pay-demo-2",
+      invoiceId: "inv-2602",
+      paymentDate: relDate(-22),
+      amountInr: 11800,
+      mode: "Bank Transfer",
+      note: "Full NEFT settlement (demo)",
+      createdAt: new Date(Date.now() - 22 * 86400000).toISOString(),
+    },
+  ];
+}
+
+export const SEED_PAYMENTS: Payment[] = getSeedPayments();
 
 export function formatInr(amount: number): string {
   return new Intl.NumberFormat("en-IN", {

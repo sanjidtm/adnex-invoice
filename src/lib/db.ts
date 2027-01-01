@@ -3,14 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  getSeedCreditNotes,
+  getSeedInvoices,
+  getSeedPayments,
+  getSeedQuotes,
+  getSeedRecurringTemplates,
   SEED_BUSINESS_PROFILE,
-  SEED_CREDIT_NOTES,
   SEED_CUSTOMERS,
-  SEED_INVOICES,
   SEED_ITEMS,
-  SEED_PAYMENTS,
-  SEED_QUOTES,
-  SEED_RECURRING_TEMPLATES,
 } from "@/data/demo-data";
 import {
   advanceDateByFrequency,
@@ -394,7 +394,7 @@ function initSchemaAndSeed(db: DatabaseSync): void {
         quantity, unit, rate_inr, discount_inr, gst_slab
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const inv of SEED_INVOICES) {
+    for (const inv of getSeedInvoices()) {
       insertInv.run(
         inv.id,
         inv.invoiceNumber,
@@ -438,7 +438,7 @@ function initSchemaAndSeed(db: DatabaseSync): void {
         quantity, unit, rate_inr, discount_inr, gst_slab
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const q of SEED_QUOTES) {
+    for (const q of getSeedQuotes()) {
       insertQuote.run(
         q.id,
         q.quoteNumber,
@@ -481,7 +481,7 @@ function initSchemaAndSeed(db: DatabaseSync): void {
         quantity, unit, rate_inr, discount_inr, gst_slab
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const cn of SEED_CREDIT_NOTES) {
+    for (const cn of getSeedCreditNotes()) {
       insertCn.run(
         cn.id,
         cn.creditNoteNumber,
@@ -522,7 +522,7 @@ function initSchemaAndSeed(db: DatabaseSync): void {
         quantity, unit, rate_inr, discount_inr, gst_slab
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const tpl of SEED_RECURRING_TEMPLATES) {
+    for (const tpl of getSeedRecurringTemplates()) {
       insertRec.run(
         tpl.id,
         tpl.name,
@@ -556,7 +556,7 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       `INSERT INTO payments (id, invoice_id, payment_date, amount_inr, mode, note, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const p of SEED_PAYMENTS) {
+    for (const p of getSeedPayments()) {
       insertPay.run(
         p.id,
         p.invoiceId,
