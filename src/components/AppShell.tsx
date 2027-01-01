@@ -101,7 +101,7 @@ function AdnexLogo() {
           <span className="text-base font-medium text-blue-600">Invoice</span>
         </div>
         <p className="text-[11px] font-medium text-slate-500">
-          Milestone 5 Preview
+          Client Demo Ready
         </p>
       </div>
     </div>
@@ -111,11 +111,22 @@ function AdnexLogo() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { businessProfile, currentUser, language, setLanguage, logout } =
+  const { isLoaded, businessProfile, currentUser, language, setLanguage, logout } =
     useDemoStore();
 
   if (pathname === "/login") {
     return <>{children}</>;
+  }
+
+  if (!isLoaded) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+          <p className="text-sm font-medium">Loading ADNEX Invoice…</p>
+        </div>
+      </div>
+    );
   }
 
   const visibleNav = ACTIVE_NAV.filter(
@@ -179,7 +190,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </ul>
       </nav>
 
-      <div className="border-t border-slate-200 p-4">
+      <div className="border-t border-slate-200 p-4 pb-12">
         <div className="rounded-lg bg-slate-50 p-3 border border-slate-200/80">
           <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Active Demo Business
@@ -217,7 +228,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content Column */}
-      <div className="flex min-h-screen flex-1 flex-col lg:pl-64 print:pl-0">
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col overflow-x-hidden lg:pl-64 print:pl-0 print:overflow-visible">
         {/* Top Bar (User, Role, Language Toggle, Logout) */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8 print:hidden">
           <div className="flex items-center gap-3">
@@ -229,7 +240,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="lg:hidden">
+            <div className="lg:hidden min-w-0">
               <AdnexLogo />
             </div>
             {currentUser && (
@@ -282,7 +293,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto flex max-w-6xl items-center gap-2 text-xs font-medium">
             <Info className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              Milestone 5 preview — demo data saved locally in SQLite
+              ADNEX Invoice — Demo data saved locally in SQLite
               (data/adnex-invoice.db).
             </span>
           </div>

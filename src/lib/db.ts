@@ -345,7 +345,7 @@ function initSchemaAndSeed(db: DatabaseSync): void {
     const insertCounter = db.prepare(
       "INSERT INTO numbering_counters (doc_type, prefix, next_number) VALUES (?, ?, ?)"
     );
-    insertCounter.run("invoice", "INV-", 2605);
+    insertCounter.run("invoice", "INV-", 2606);
     insertCounter.run("quote", "QT-", 2604);
     insertCounter.run("credit_note", "CN-", 2602);
 
@@ -2129,4 +2129,92 @@ export function dbValidateAndRestoreBackup(
       fs.unlinkSync(tmpPath);
     }
   }
+}
+
+export function dbResetDemoData(actor: UserAccount): {
+  safetyBackupFilename: string;
+} {
+  const safety = dbCreateBackupFile("safety-before-reset");
+  const db = getDb();
+
+  withTransaction(db, () => {
+    db.exec(`
+      DELETE FROM payments;
+      DELETE FROM credit_note_lines;
+      DELETE FROM credit_notes;
+      DELETE FROM quote_lines;
+      DELETE FROM quotes;
+      DELETE FROM recurring_lines;
+      DELETE FROM recurring_templates;
+      DELETE FROM invoice_lines;
+      DELETE FROM invoices;
+      DELETE FROM items;
+      DELETE FROM customers;
+      DELETE FROM numbering_counters;
+      DELETE FROM business_profile;
+      DELETE FROM app_settings;
+      DELETE FROM activity_log;
+      DELETE FROM users WHERE id NOT IN ('user-owner', 'user-admin', 'user-cashier');
+    `);
+  });
+
+  // Re-seed core data & ensure demo users exist
+  initSchemaAndSeed(db);
+
+  // Reset demo users' passwords & active status to defaults
+  withTransaction(db, () => {
+    const defaults: Array<{
+      id: string;
+      name: string;
+      email: string;
+      role: UserRole;
+      password: string;
+    }> = [
+      {
+        id: "user-owner",
+        name: "Demo Owner",
+        email: "owner@adnex-demo.local",
+        role: "Owner",
+        password: "OwnerDemo#2027",
+      },
+      {
+        id: "user-admin",
+        name: "Demo Admin",
+        email: "admin@adnex-demo.local",
+        role: "Admin",
+        password: "AdminDemo#2027",
+      },
+      {
+        id: "user-cashier",
+        name: "Demo Cashier",
+        email: "cashier@adnex-demo.local",
+        role: "Cashier",
+        password: "CashierDemo#2027",
+      },
+    ];
+    const now = new Date().toISOString();
+    for (const u of defaults) {
+      const salt = crypto.randomBytes(16).toString("hex");
+      const hash = hashPassword(u.password, salt);
+      db.prepare(
+        `INSERT INTO users (id, name, email, role, password_hash, password_salt, is_active, language, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'en', ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           email = excluded.email,
+           role = excluded.role,
+           password_hash = excluded.password_hash,
+           password_salt = excluded.password_salt,
+           is_active = 1,
+           language = 'en'`
+      ).run(u.id, u.name, u.email, u.role, hash, salt, now);
+    }
+    dbLogActivity(
+      actor,
+      "demo_reset",
+      `Reset demo data (safety backup: ${safety.filename})`
+    );
+  });
+
+  return { safetyBackupFilename: safety.filename };
 }

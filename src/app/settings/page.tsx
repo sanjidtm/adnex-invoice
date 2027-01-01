@@ -36,6 +36,9 @@ export default function SettingsPage() {
   );
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [resetConfirm, setResetConfirm] = useState("");
+  const [resetMsg, setResetMsg] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     setInvPrefix(counters.invoice.prefix);
@@ -89,6 +92,45 @@ export default function SettingsPage() {
     }
     await refreshState();
     setSaved(true);
+  };
+
+  const handleResetDemo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSaved(false);
+    setResetMsg("");
+
+    if (resetConfirm.trim() !== "RESET") {
+      setError('Please type "RESET" exactly to reset demo data.');
+      return;
+    }
+
+    setResetting(true);
+    try {
+      const res = await fetch("/api/settings/reset-demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: resetConfirm.trim() }),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        safetyBackupFilename?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setError(json.error ?? "Demo reset failed.");
+        return;
+      }
+      await refreshState();
+      setResetConfirm("");
+      setResetMsg(
+        `Demo data reset to clean seeded defaults (safety backup: ${json.safetyBackupFilename ?? "saved"}).`
+      );
+    } catch {
+      setError("Network error during demo reset.");
+    } finally {
+      setResetting(false);
+    }
   };
 
   return (
@@ -292,6 +334,61 @@ export default function SettingsPage() {
           </button>
         </div>
       </form>
+
+      {/* Owner-only Demo Data Reset */}
+      {currentUser?.role === "Owner" && (
+        <form
+          onSubmit={handleResetDemo}
+          className="rounded-xl border border-rose-200 bg-white p-5 sm:p-6 shadow-xs space-y-4"
+        >
+          <div>
+            <h2 className="text-base font-semibold text-rose-900">
+              Reset Demo Data (Owner Only)
+            </h2>
+            <p className="mt-1 text-xs text-slate-600">
+              Saves a safety backup first, then restores the coherent seeded
+              fictional demo business, customers, items, invoices, quotes,
+              credit notes, recurring templates, payments, and demo users.
+            </p>
+          </div>
+
+          {resetMsg && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>{resetMsg}</span>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1 max-w-xs">
+              <label
+                htmlFor="reset-demo-confirm"
+                className="block text-xs font-medium text-slate-700"
+              >
+                Type <code>RESET</code> to confirm
+              </label>
+              <input
+                id="reset-demo-confirm"
+                type="text"
+                value={resetConfirm}
+                onChange={(e) => setResetConfirm(e.target.value)}
+                placeholder="RESET"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={resetting}
+              className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:bg-rose-400"
+            >
+              {resetting ? "Resetting..." : "Reset Demo Data"}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }
