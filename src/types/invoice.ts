@@ -130,6 +130,54 @@ export interface RecurringTemplate {
 
 export type PaymentMode = "Cash" | "UPI" | "Bank Transfer" | "Cheque";
 
+export type ExpensePaymentMode =
+  | "Cash"
+  | "UPI"
+  | "Bank Transfer"
+  | "Card"
+  | "Cheque"
+  | "Other";
+
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface Expense {
+  id: string;
+  expenseDate: string; // YYYY-MM-DD
+  categoryId: string;
+  vendorName: string;
+  amountInr: number;
+  paymentMode: ExpensePaymentMode;
+  reference: string;
+  notes: string;
+  vendorGstin: string;
+  gstRate: number;
+  gstAmountInr: number;
+  createdAt: string;
+}
+
+export type OtherIncomeCategory =
+  | "Advance Received"
+  | "Refund Received"
+  | "Interest"
+  | "Other";
+
+export interface OtherIncome {
+  id: string;
+  incomeDate: string; // YYYY-MM-DD
+  category: OtherIncomeCategory;
+  receivedFrom: string;
+  amountInr: number;
+  paymentMode: ExpensePaymentMode;
+  reference: string;
+  notes: string;
+  createdAt: string;
+}
+
 export interface Payment {
   id: string;
   invoiceId: string;

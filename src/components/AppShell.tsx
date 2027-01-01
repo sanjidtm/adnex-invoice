@@ -13,6 +13,7 @@ import {
   FileMinus2,
   Repeat,
   Wallet,
+  Receipt,
   BarChart3,
   Settings,
   UserCog,
@@ -41,6 +42,7 @@ const ACTIVE_NAV: NavItem[] = [
   { labelKey: "nav_credit_notes", href: "/credit-notes", icon: FileMinus2 },
   { labelKey: "nav_recurring", href: "/recurring", icon: Repeat },
   { labelKey: "nav_payments", href: "/payments", icon: Wallet },
+  { labelKey: "nav_expenses", href: "/expenses", icon: Receipt },
   {
     labelKey: "nav_reports",
     href: "/reports",

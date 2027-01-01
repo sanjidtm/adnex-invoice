@@ -14,8 +14,11 @@ import {
   BusinessProfile,
   CreditNote,
   Customer,
+  Expense,
+  ExpenseCategory,
   Invoice,
   ItemService,
+  OtherIncome,
   Payment,
   Quote,
   RecurringTemplate,
@@ -40,6 +43,9 @@ interface DemoStoreContextValue {
   creditNotes: CreditNote[];
   recurringTemplates: RecurringTemplate[];
   payments: Payment[];
+  expenseCategories: ExpenseCategory[];
+  expenses: Expense[];
+  otherIncomes: OtherIncome[];
   counters: Record<DocCounterType, NumberingCounter>;
   appSettings: AppSettings;
   refreshState: () => Promise<void>;
@@ -80,6 +86,28 @@ interface DemoStoreContextValue {
     payment: Omit<Payment, "id" | "createdAt">
   ) => Promise<MutateResult<Payment>>;
   deletePayment: (paymentId: string) => Promise<MutateResult>;
+  addExpenseCategory: (name: string) => Promise<MutateResult<ExpenseCategory>>;
+  updateExpenseCategory: (
+    id: string,
+    updates: { name?: string; isActive?: boolean }
+  ) => Promise<MutateResult<ExpenseCategory>>;
+  deleteExpenseCategory: (id: string) => Promise<MutateResult>;
+  addExpense: (
+    expense: Omit<Expense, "id" | "createdAt">
+  ) => Promise<MutateResult<Expense>>;
+  updateExpense: (
+    id: string,
+    expense: Omit<Expense, "id" | "createdAt">
+  ) => Promise<MutateResult<Expense>>;
+  deleteExpense: (id: string) => Promise<MutateResult>;
+  addOtherIncome: (
+    income: Omit<OtherIncome, "id" | "createdAt">
+  ) => Promise<MutateResult<OtherIncome>>;
+  updateOtherIncome: (
+    id: string,
+    income: Omit<OtherIncome, "id" | "createdAt">
+  ) => Promise<MutateResult<OtherIncome>>;
+  deleteOtherIncome: (id: string) => Promise<MutateResult>;
 }
 
 const DEFAULT_COUNTERS: Record<DocCounterType, NumberingCounter> = {
@@ -114,6 +142,11 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
     RecurringTemplate[]
   >([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [expenseCategories, setExpenseCategories] = useState<ExpenseCategory[]>(
+    []
+  );
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [otherIncomes, setOtherIncomes] = useState<OtherIncome[]>([]);
   const [counters, setCounters] =
     useState<Record<DocCounterType, NumberingCounter>>(DEFAULT_COUNTERS);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -128,6 +161,9 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
       setCreditNotes(state.creditNotes);
       setRecurringTemplates(state.recurringTemplates);
       setPayments(state.payments);
+      setExpenseCategories(state.expenseCategories ?? []);
+      setExpenses(state.expenses ?? []);
+      setOtherIncomes(state.otherIncomes ?? []);
       if (state.counters) setCounters(state.counters);
       if (state.appSettings) setAppSettings(state.appSettings);
       if (state.currentUser) setCurrentUser(state.currentUser);
@@ -258,6 +294,9 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         creditNotes,
         recurringTemplates,
         payments,
+        expenseCategories,
+        expenses,
+        otherIncomes,
         counters,
         appSettings,
         refreshState,
@@ -289,6 +328,20 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
           mutate<Invoice>("generateInvoiceFromTemplate", { templateId }),
         addPayment: (payment) => mutate<Payment>("addPayment", payment),
         deletePayment: (paymentId) => mutate("deletePayment", { paymentId }),
+        addExpenseCategory: (name) =>
+          mutate<ExpenseCategory>("addExpenseCategory", { name }),
+        updateExpenseCategory: (id, updates) =>
+          mutate<ExpenseCategory>("updateExpenseCategory", { id, ...updates }),
+        deleteExpenseCategory: (id) =>
+          mutate("deleteExpenseCategory", { id }),
+        addExpense: (expense) => mutate<Expense>("addExpense", expense),
+        updateExpense: (id, expense) =>
+          mutate<Expense>("updateExpense", { id, expense }),
+        deleteExpense: (id) => mutate("deleteExpense", { id }),
+        addOtherIncome: (income) => mutate<OtherIncome>("addOtherIncome", income),
+        updateOtherIncome: (id, income) =>
+          mutate<OtherIncome>("updateOtherIncome", { id, income }),
+        deleteOtherIncome: (id) => mutate("deleteOtherIncome", { id }),
       }}
     >
       {children}

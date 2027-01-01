@@ -16,12 +16,17 @@ import {
   BusinessProfile,
   CreditNote,
   Customer,
+  Expense,
+  ExpenseCategory,
+  ExpensePaymentMode,
   GstSlab,
   Invoice,
   InvoiceLineItem,
   InvoiceStatus,
   InvoiceTaxType,
   ItemService,
+  OtherIncome,
+  OtherIncomeCategory,
   Payment,
   PaymentMode,
   Quote,
@@ -50,6 +55,9 @@ export interface PersistedState {
   creditNotes: CreditNote[];
   recurringTemplates: RecurringTemplate[];
   payments: Payment[];
+  expenseCategories: ExpenseCategory[];
+  expenses: Expense[];
+  otherIncomes: OtherIncome[];
   counters: Record<DocCounterType, NumberingCounter>;
   appSettings: AppSettings;
 }
@@ -310,6 +318,40 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       detail TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS expense_categories (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id TEXT PRIMARY KEY,
+      expense_date TEXT NOT NULL,
+      category_id TEXT NOT NULL REFERENCES expense_categories(id),
+      vendor_name TEXT NOT NULL DEFAULT '',
+      amount_inr REAL NOT NULL,
+      payment_mode TEXT NOT NULL,
+      reference TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      vendor_gstin TEXT NOT NULL DEFAULT '',
+      gst_rate REAL NOT NULL DEFAULT 0,
+      gst_amount_inr REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS other_income (
+      id TEXT PRIMARY KEY,
+      income_date TEXT NOT NULL,
+      category TEXT NOT NULL,
+      received_from TEXT NOT NULL DEFAULT '',
+      amount_inr REAL NOT NULL,
+      payment_mode TEXT NOT NULL,
+      reference TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   try {
@@ -370,6 +412,35 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       db.prepare(
         "INSERT INTO app_settings (id, default_due_days, default_tax_type) VALUES (1, 15, 'no_gst')"
       ).run();
+    }
+
+    const expCatCount = db
+      .prepare("SELECT COUNT(*) AS count FROM expense_categories")
+      .get() as { count: number };
+    if (expCatCount.count === 0) {
+      const defaultCategories = [
+        "Rent",
+        "Salary & Wages",
+        "Internet & Phone",
+        "Software & Subscriptions",
+        "Travel & Fuel",
+        "Food & Refreshments",
+        "Marketing & Ads",
+        "Office Supplies",
+        "Electricity & Utilities",
+        "Maintenance",
+        "Professional Fees",
+        "Bank Charges",
+        "Taxes & Fees",
+        "Miscellaneous",
+      ];
+      const insertCat = db.prepare(
+        "INSERT INTO expense_categories (id, name, is_active, created_at) VALUES (?, ?, 1, ?)"
+      );
+      const now = new Date().toISOString();
+      defaultCategories.forEach((catName, idx) => {
+        insertCat.run(`expcat-${idx + 1}`, catName, now);
+      });
     }
   });
 }
@@ -590,6 +661,49 @@ export function getFullState(): PersistedState {
       }
     : { defaultDueDays: 15, defaultTaxType: "regular" };
 
+  const expenseCategoryRows = db
+    .prepare("SELECT * FROM expense_categories ORDER BY name ASC")
+    .all() as Array<Record<string, unknown>>;
+  const expenseCategories: ExpenseCategory[] = expenseCategoryRows.map((c) => ({
+    id: String(c.id),
+    name: String(c.name),
+    isActive: Number(c.is_active) === 1,
+    createdAt: String(c.created_at),
+  }));
+
+  const expenseRows = db
+    .prepare("SELECT * FROM expenses ORDER BY expense_date DESC, created_at DESC")
+    .all() as Array<Record<string, unknown>>;
+  const expenses: Expense[] = expenseRows.map((e) => ({
+    id: String(e.id),
+    expenseDate: String(e.expense_date),
+    categoryId: String(e.category_id),
+    vendorName: String(e.vendor_name ?? ""),
+    amountInr: Number(e.amount_inr),
+    paymentMode: String(e.payment_mode) as ExpensePaymentMode,
+    reference: String(e.reference ?? ""),
+    notes: String(e.notes ?? ""),
+    vendorGstin: String(e.vendor_gstin ?? ""),
+    gstRate: Number(e.gst_rate ?? 0),
+    gstAmountInr: Number(e.gst_amount_inr ?? 0),
+    createdAt: String(e.created_at),
+  }));
+
+  const otherIncomeRows = db
+    .prepare("SELECT * FROM other_income ORDER BY income_date DESC, created_at DESC")
+    .all() as Array<Record<string, unknown>>;
+  const otherIncomes: OtherIncome[] = otherIncomeRows.map((o) => ({
+    id: String(o.id),
+    incomeDate: String(o.income_date),
+    category: String(o.category) as OtherIncomeCategory,
+    receivedFrom: String(o.received_from ?? ""),
+    amountInr: Number(o.amount_inr),
+    paymentMode: String(o.payment_mode) as ExpensePaymentMode,
+    reference: String(o.reference ?? ""),
+    notes: String(o.notes ?? ""),
+    createdAt: String(o.created_at),
+  }));
+
   return {
     businessProfile,
     customers,
@@ -599,6 +713,9 @@ export function getFullState(): PersistedState {
     creditNotes,
     recurringTemplates,
     payments,
+    expenseCategories,
+    expenses,
+    otherIncomes,
     counters,
     appSettings,
   };
@@ -1989,4 +2106,387 @@ export function dbCompleteFirstRunSetup(params: {
 
     return owner;
   });
+}
+
+const VALID_EXPENSE_MODES: ExpensePaymentMode[] = [
+  "Cash",
+  "UPI",
+  "Bank Transfer",
+  "Card",
+  "Cheque",
+  "Other",
+];
+
+const VALID_OTHER_INCOME_CATEGORIES: OtherIncomeCategory[] = [
+  "Advance Received",
+  "Refund Received",
+  "Interest",
+  "Other",
+];
+
+export function dbAddExpenseCategory(name: string): ExpenseCategory {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new Error("Category name is required.");
+  }
+  const db = getDb();
+  const dup = db
+    .prepare("SELECT id FROM expense_categories WHERE LOWER(name) = LOWER(?)")
+    .get(trimmed) as { id: string } | undefined;
+  if (dup) {
+    throw new Error(`Category "${trimmed}" already exists.`);
+  }
+  const entry: ExpenseCategory = {
+    id: `expcat-${crypto.randomUUID()}`,
+    name: trimmed,
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  };
+  db.prepare(
+    "INSERT INTO expense_categories (id, name, is_active, created_at) VALUES (?, ?, 1, ?)"
+  ).run(entry.id, entry.name, entry.createdAt);
+  return entry;
+}
+
+export function dbUpdateExpenseCategory(
+  id: string,
+  updates: { name?: string; isActive?: boolean }
+): ExpenseCategory {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM expense_categories WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+  if (!existing) {
+    throw new Error("Expense category not found.");
+  }
+  const nextName =
+    updates.name !== undefined ? updates.name.trim() : String(existing.name);
+  if (!nextName) {
+    throw new Error("Category name is required.");
+  }
+  const dup = db
+    .prepare(
+      "SELECT id FROM expense_categories WHERE LOWER(name) = LOWER(?) AND id != ?"
+    )
+    .get(nextName, id) as { id: string } | undefined;
+  if (dup) {
+    throw new Error(`Category "${nextName}" already exists.`);
+  }
+  const nextActive =
+    updates.isActive !== undefined
+      ? updates.isActive
+      : Number(existing.is_active) === 1;
+  db.prepare(
+    "UPDATE expense_categories SET name = ?, is_active = ? WHERE id = ?"
+  ).run(nextName, nextActive ? 1 : 0, id);
+  return {
+    id,
+    name: nextName,
+    isActive: nextActive,
+    createdAt: String(existing.created_at),
+  };
+}
+
+export function dbDeleteExpenseCategory(id: string): { name: string } {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT name FROM expense_categories WHERE id = ?")
+    .get(id) as { name: string } | undefined;
+  if (!existing) {
+    throw new Error("Expense category not found.");
+  }
+  const inUse = db
+    .prepare("SELECT COUNT(*) AS count FROM expenses WHERE category_id = ?")
+    .get(id) as { count: number };
+  if (inUse.count > 0) {
+    throw new Error(
+      `Cannot delete "${existing.name}" because ${inUse.count} expense(s) use it. Deactivate it instead.`
+    );
+  }
+  db.prepare("DELETE FROM expense_categories WHERE id = ?").run(id);
+  return { name: existing.name };
+}
+
+function validateExpensePayload(
+  db: DatabaseSync,
+  payload: Omit<Expense, "id" | "createdAt">
+): {
+  expenseDate: string;
+  categoryId: string;
+  vendorName: string;
+  amountInr: number;
+  paymentMode: ExpensePaymentMode;
+  reference: string;
+  notes: string;
+  vendorGstin: string;
+  gstRate: number;
+  gstAmountInr: number;
+} {
+  const expenseDate = String(payload.expenseDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
+    throw new Error("Valid expense date (YYYY-MM-DD) is required.");
+  }
+  const categoryId = String(payload.categoryId ?? "").trim();
+  if (!categoryId) {
+    throw new Error("Expense category is required.");
+  }
+  const cat = db
+    .prepare("SELECT id FROM expense_categories WHERE id = ?")
+    .get(categoryId) as { id: string } | undefined;
+  if (!cat) {
+    throw new Error("Selected expense category does not exist.");
+  }
+  const amountInr = Number(payload.amountInr);
+  if (!Number.isFinite(amountInr) || amountInr <= 0) {
+    throw new Error("Expense amount must be greater than zero.");
+  }
+  const paymentMode = payload.paymentMode;
+  if (!VALID_EXPENSE_MODES.includes(paymentMode)) {
+    throw new Error("Invalid payment mode.");
+  }
+  const gstRate = Number(payload.gstRate ?? 0);
+  const gstAmountInr = Number(payload.gstAmountInr ?? 0);
+  if (!Number.isFinite(gstRate) || gstRate < 0) {
+    throw new Error("GST rate cannot be negative.");
+  }
+  if (!Number.isFinite(gstAmountInr) || gstAmountInr < 0) {
+    throw new Error("GST amount cannot be negative.");
+  }
+  return {
+    expenseDate,
+    categoryId,
+    vendorName: String(payload.vendorName ?? "").trim(),
+    amountInr: Math.round(amountInr * 100) / 100,
+    paymentMode,
+    reference: String(payload.reference ?? "").trim(),
+    notes: String(payload.notes ?? "").trim(),
+    vendorGstin: String(payload.vendorGstin ?? "").trim().toUpperCase(),
+    gstRate,
+    gstAmountInr: Math.round(gstAmountInr * 100) / 100,
+  };
+}
+
+export function dbAddExpense(
+  payload: Omit<Expense, "id" | "createdAt">
+): Expense {
+  const db = getDb();
+  const clean = validateExpensePayload(db, payload);
+  const entry: Expense = {
+    id: `exp-${crypto.randomUUID()}`,
+    ...clean,
+    createdAt: new Date().toISOString(),
+  };
+  withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO expenses (
+        id, expense_date, category_id, vendor_name, amount_inr, payment_mode,
+        reference, notes, vendor_gstin, gst_rate, gst_amount_inr, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      entry.id,
+      entry.expenseDate,
+      entry.categoryId,
+      entry.vendorName,
+      entry.amountInr,
+      entry.paymentMode,
+      entry.reference,
+      entry.notes,
+      entry.vendorGstin,
+      entry.gstRate,
+      entry.gstAmountInr,
+      entry.createdAt
+    );
+  });
+  return entry;
+}
+
+export function dbUpdateExpense(
+  id: string,
+  payload: Omit<Expense, "id" | "createdAt">
+): Expense {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT created_at FROM expenses WHERE id = ?")
+    .get(id) as { created_at: string } | undefined;
+  if (!existing) {
+    throw new Error("Expense entry not found.");
+  }
+  const clean = validateExpensePayload(db, payload);
+  withTransaction(db, () => {
+    db.prepare(
+      `UPDATE expenses SET
+        expense_date = ?, category_id = ?, vendor_name = ?, amount_inr = ?,
+        payment_mode = ?, reference = ?, notes = ?, vendor_gstin = ?,
+        gst_rate = ?, gst_amount_inr = ?
+       WHERE id = ?`
+    ).run(
+      clean.expenseDate,
+      clean.categoryId,
+      clean.vendorName,
+      clean.amountInr,
+      clean.paymentMode,
+      clean.reference,
+      clean.notes,
+      clean.vendorGstin,
+      clean.gstRate,
+      clean.gstAmountInr,
+      id
+    );
+  });
+  return {
+    id,
+    ...clean,
+    createdAt: existing.created_at,
+  };
+}
+
+export function dbDeleteExpense(id: string): {
+  amountInr: number;
+  expenseDate: string;
+  vendorName: string;
+} {
+  const db = getDb();
+  const existing = db
+    .prepare(
+      "SELECT amount_inr, expense_date, vendor_name FROM expenses WHERE id = ?"
+    )
+    .get(id) as
+    | { amount_inr: number; expense_date: string; vendor_name: string }
+    | undefined;
+  if (!existing) {
+    throw new Error("Expense entry not found.");
+  }
+  db.prepare("DELETE FROM expenses WHERE id = ?").run(id);
+  return {
+    amountInr: Number(existing.amount_inr),
+    expenseDate: String(existing.expense_date),
+    vendorName: String(existing.vendor_name ?? ""),
+  };
+}
+
+function validateOtherIncomePayload(
+  payload: Omit<OtherIncome, "id" | "createdAt">
+): {
+  incomeDate: string;
+  category: OtherIncomeCategory;
+  receivedFrom: string;
+  amountInr: number;
+  paymentMode: ExpensePaymentMode;
+  reference: string;
+  notes: string;
+} {
+  const incomeDate = String(payload.incomeDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(incomeDate)) {
+    throw new Error("Valid income date (YYYY-MM-DD) is required.");
+  }
+  const category = payload.category;
+  if (!VALID_OTHER_INCOME_CATEGORIES.includes(category)) {
+    throw new Error("Valid other-income category is required.");
+  }
+  const amountInr = Number(payload.amountInr);
+  if (!Number.isFinite(amountInr) || amountInr <= 0) {
+    throw new Error("Income amount must be greater than zero.");
+  }
+  const paymentMode = payload.paymentMode;
+  if (!VALID_EXPENSE_MODES.includes(paymentMode)) {
+    throw new Error("Invalid payment mode.");
+  }
+  return {
+    incomeDate,
+    category,
+    receivedFrom: String(payload.receivedFrom ?? "").trim(),
+    amountInr: Math.round(amountInr * 100) / 100,
+    paymentMode,
+    reference: String(payload.reference ?? "").trim(),
+    notes: String(payload.notes ?? "").trim(),
+  };
+}
+
+export function dbAddOtherIncome(
+  payload: Omit<OtherIncome, "id" | "createdAt">
+): OtherIncome {
+  const db = getDb();
+  const clean = validateOtherIncomePayload(payload);
+  const entry: OtherIncome = {
+    id: `inc-${crypto.randomUUID()}`,
+    ...clean,
+    createdAt: new Date().toISOString(),
+  };
+  withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO other_income (
+        id, income_date, category, received_from, amount_inr, payment_mode,
+        reference, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      entry.id,
+      entry.incomeDate,
+      entry.category,
+      entry.receivedFrom,
+      entry.amountInr,
+      entry.paymentMode,
+      entry.reference,
+      entry.notes,
+      entry.createdAt
+    );
+  });
+  return entry;
+}
+
+export function dbUpdateOtherIncome(
+  id: string,
+  payload: Omit<OtherIncome, "id" | "createdAt">
+): OtherIncome {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT created_at FROM other_income WHERE id = ?")
+    .get(id) as { created_at: string } | undefined;
+  if (!existing) {
+    throw new Error("Other income entry not found.");
+  }
+  const clean = validateOtherIncomePayload(payload);
+  withTransaction(db, () => {
+    db.prepare(
+      `UPDATE other_income SET
+        income_date = ?, category = ?, received_from = ?, amount_inr = ?,
+        payment_mode = ?, reference = ?, notes = ?
+       WHERE id = ?`
+    ).run(
+      clean.incomeDate,
+      clean.category,
+      clean.receivedFrom,
+      clean.amountInr,
+      clean.paymentMode,
+      clean.reference,
+      clean.notes,
+      id
+    );
+  });
+  return {
+    id,
+    ...clean,
+    createdAt: existing.created_at,
+  };
+}
+
+export function dbDeleteOtherIncome(id: string): {
+  amountInr: number;
+  incomeDate: string;
+  category: string;
+} {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT amount_inr, income_date, category FROM other_income WHERE id = ?")
+    .get(id) as
+    | { amount_inr: number; income_date: string; category: string }
+    | undefined;
+  if (!existing) {
+    throw new Error("Other income entry not found.");
+  }
+  db.prepare("DELETE FROM other_income WHERE id = ?").run(id);
+  return {
+    amountInr: Number(existing.amount_inr),
+    incomeDate: String(existing.income_date),
+    category: String(existing.category),
+  };
 }

@@ -17,6 +17,7 @@ import {
   formatDisplayDate,
   formatInrFromPaise,
   getTodayIso,
+  toPaise,
 } from "@/lib/gst";
 import { downloadCsv, downloadXlsx } from "@/lib/exports";
 import { PaymentMode } from "@/types/invoice";
@@ -42,6 +43,9 @@ export default function ReportsPage() {
     invoices,
     creditNotes,
     payments,
+    expenseCategories,
+    expenses,
+    otherIncomes,
   } = useDemoStore();
 
   const today = getTodayIso();
@@ -270,11 +274,176 @@ export default function ReportsPage() {
       .slice(0, 5);
   }, [activeInvoicesInPeriod]);
 
+  // Expenses & Other Income in selected period
+  const expenseCategoryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of expenseCategories) {
+      map.set(c.id, c.name);
+    }
+    return map;
+  }, [expenseCategories]);
+
+  const expensesInPeriod = useMemo(() => {
+    return expenses.filter((e) => {
+      if (fromDate && e.expenseDate < fromDate) return false;
+      if (toDate && e.expenseDate > toDate) return false;
+      return true;
+    });
+  }, [expenses, fromDate, toDate]);
+
+  const expensesTotalPaise = useMemo(
+    () => expensesInPeriod.reduce((sum, e) => sum + toPaise(e.amountInr), 0),
+    [expensesInPeriod]
+  );
+
+  const expensesByCategory = useMemo(() => {
+    const map = new Map<
+      string,
+      { categoryId: string; name: string; count: number; totalPaise: number }
+    >();
+    for (const e of expensesInPeriod) {
+      const name = expenseCategoryMap.get(e.categoryId) ?? "Unknown";
+      const existing = map.get(e.categoryId) ?? {
+        categoryId: e.categoryId,
+        name,
+        count: 0,
+        totalPaise: 0,
+      };
+      existing.count += 1;
+      existing.totalPaise += toPaise(e.amountInr);
+      map.set(e.categoryId, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalPaise - a.totalPaise);
+  }, [expensesInPeriod, expenseCategoryMap]);
+
+  const expensesByMode = useMemo(() => {
+    const modes = [
+      "Cash",
+      "UPI",
+      "Bank Transfer",
+      "Card",
+      "Cheque",
+      "Other",
+    ] as const;
+    return modes.map((mode) => ({
+      mode,
+      totalPaise: expensesInPeriod
+        .filter((e) => e.paymentMode === mode)
+        .reduce((sum, e) => sum + toPaise(e.amountInr), 0),
+    }));
+  }, [expensesInPeriod]);
+
+  const otherIncomesInPeriod = useMemo(() => {
+    return otherIncomes.filter((inc) => {
+      if (fromDate && inc.incomeDate < fromDate) return false;
+      if (toDate && inc.incomeDate > toDate) return false;
+      return true;
+    });
+  }, [otherIncomes, fromDate, toDate]);
+
+  const otherIncomesTotalPaise = useMemo(
+    () =>
+      otherIncomesInPeriod.reduce(
+        (sum, inc) => sum + toPaise(inc.amountInr),
+        0
+      ),
+    [otherIncomesInPeriod]
+  );
+
   // Export Handlers
   const periodLabel =
     preset === "all_time"
       ? "all-time"
       : `${fromDate || "start"}_to_${toDate || "end"}`;
+
+  const handleExportExpenses = (fmt: "csv" | "xlsx") => {
+    const headers = [
+      "Date",
+      "Category",
+      "Vendor / Payee",
+      "Payment Mode",
+      "Reference",
+      "Notes",
+      "Vendor GSTIN",
+      "GST Rate (%)",
+      "GST Amount (INR)",
+      "Amount (INR)",
+    ];
+    const rows = expensesInPeriod.map((e) => [
+      e.expenseDate,
+      expenseCategoryMap.get(e.categoryId) ?? "Unknown",
+      e.vendorName,
+      e.paymentMode,
+      e.reference,
+      e.notes,
+      e.vendorGstin,
+      e.gstRate,
+      e.gstAmountInr.toFixed(2),
+      e.amountInr.toFixed(2),
+    ]);
+    rows.push([
+      "TOTAL",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      (expensesTotalPaise / 100).toFixed(2),
+    ]);
+    if (fmt === "csv") {
+      downloadCsv(`adnex-expenses-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-expenses-${periodLabel}.xlsx`,
+        "Expenses",
+        headers,
+        rows
+      );
+    }
+  };
+
+  const handleExportOtherIncome = (fmt: "csv" | "xlsx") => {
+    const headers = [
+      "Date",
+      "Source / Category",
+      "Received From",
+      "Payment Mode",
+      "Reference",
+      "Notes",
+      "Amount (INR)",
+    ];
+    const rows = otherIncomesInPeriod.map((inc) => [
+      inc.incomeDate,
+      inc.category,
+      inc.receivedFrom,
+      inc.paymentMode,
+      inc.reference,
+      inc.notes,
+      inc.amountInr.toFixed(2),
+    ]);
+    rows.push([
+      "TOTAL",
+      "",
+      "",
+      "",
+      "",
+      "",
+      (otherIncomesTotalPaise / 100).toFixed(2),
+    ]);
+    if (fmt === "csv") {
+      downloadCsv(`adnex-other-income-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-other-income-${periodLabel}.xlsx`,
+        "Other Income",
+        headers,
+        rows
+      );
+    }
+  };
 
   const handleExportInvoices = (fmt: "csv" | "xlsx") => {
     const headers = [
@@ -958,6 +1127,140 @@ export default function ReportsPage() {
           </section>
         </div>
       </div>
+
+      {/* Expenses & Other Income Summary */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Expenses & Other Income Summary (Selected Period)
+            </h2>
+            <p className="text-xs text-slate-500">
+              {expensesInPeriod.length} expense(s) totalling{" "}
+              <span className="font-semibold text-slate-800">
+                {formatInrFromPaise(expensesTotalPaise, { showDecimals: true })}
+              </span>{" "}
+              • {otherIncomesInPeriod.length} other income entr
+              {otherIncomesInPeriod.length === 1 ? "y" : "ies"} totalling{" "}
+              <span className="font-semibold text-emerald-700">
+                {formatInrFromPaise(otherIncomesTotalPaise, {
+                  showDecimals: true,
+                })}
+              </span>
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleExportExpenses("csv")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Expenses CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportExpenses("xlsx")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Expenses Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportOtherIncome("csv")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Other Income CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportOtherIncome("xlsx")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Other Income Excel
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Expenses by Category
+            </h3>
+            {expensesByCategory.length === 0 ? (
+              <p className="text-sm text-slate-500">
+                No expenses in this period.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b border-slate-200 text-xs text-slate-500">
+                    <tr>
+                      <th className="py-2 text-left">Category</th>
+                      <th className="py-2 text-right">Count</th>
+                      <th className="py-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {expensesByCategory.map((row) => (
+                      <tr key={row.categoryId}>
+                        <td className="py-2 font-medium text-slate-800">
+                          {row.name}
+                        </td>
+                        <td className="py-2 text-right text-slate-600">
+                          {row.count}
+                        </td>
+                        <td className="py-2 text-right font-semibold text-slate-900">
+                          {formatInrFromPaise(row.totalPaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Expenses by Payment Mode & Other Income
+            </h3>
+            <dl className="space-y-2 text-sm">
+              {expensesByMode.map((m) => (
+                <div key={m.mode} className="flex justify-between">
+                  <dt className="text-slate-600">{m.mode}</dt>
+                  <dd className="font-semibold text-slate-900">
+                    {formatInrFromPaise(m.totalPaise, { showDecimals: true })}
+                  </dd>
+                </div>
+              ))}
+              <div className="flex justify-between border-t border-slate-200 pt-2">
+                <dt className="font-semibold text-slate-900">Total Expenses</dt>
+                <dd className="font-bold text-rose-700">
+                  {formatInrFromPaise(expensesTotalPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="font-semibold text-slate-900">
+                  Other Income Total
+                </dt>
+                <dd className="font-bold text-emerald-700">
+                  {formatInrFromPaise(otherIncomesTotalPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
 
       {/* Top Customers & Top Items */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

@@ -13,6 +13,8 @@ import {
   Wallet,
   FilePlus2,
   ArrowRight,
+  Receipt,
+  TrendingUp,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 import { t } from "@/lib/i18n";
@@ -20,6 +22,8 @@ import {
   computeInvoiceFinancials,
   formatDisplayDate,
   formatInrFromPaise,
+  getTodayIso,
+  toPaise,
 } from "@/lib/gst";
 import { DerivedInvoiceStatus } from "@/types/invoice";
 
@@ -41,6 +45,8 @@ export default function DashboardPage() {
     creditNotes,
     payments,
     quotes,
+    expenses,
+    otherIncomes,
   } = useDemoStore();
 
   const invoiceSummaries = useMemo(() => {
@@ -93,6 +99,22 @@ export default function DashboardPage() {
   const reconciles =
     totalInvoicedPaise - totalCreditsPaise - totalReceivedPaise ===
     totalDuePaise;
+
+  const currentYm = getTodayIso().slice(0, 7);
+  const thisMonthExpenses = expenses.filter((e) =>
+    e.expenseDate.startsWith(currentYm)
+  );
+  const thisMonthExpensesPaise = thisMonthExpenses.reduce(
+    (sum, e) => sum + toPaise(e.amountInr),
+    0
+  );
+  const thisMonthOtherIncomes = otherIncomes.filter((inc) =>
+    inc.incomeDate.startsWith(currentYm)
+  );
+  const thisMonthOtherIncomePaise = thisMonthOtherIncomes.reduce(
+    (sum, inc) => sum + toPaise(inc.amountInr),
+    0
+  );
 
   const summaryCards = [
     {
@@ -196,6 +218,60 @@ export default function DashboardPage() {
               </div>
             );
           })}
+        </div>
+
+        {/* This Month: Expenses & Other Income */}
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Link
+            href="/expenses"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_expenses_month")}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                  {formatInrFromPaise(thisMonthExpensesPaise, {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {thisMonthExpenses.length} entr
+                  {thisMonthExpenses.length === 1 ? "y" : "ies"} in {currentYm}
+                </p>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+                <Receipt className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/expenses"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_other_income_month")}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                  {formatInrFromPaise(thisMonthOtherIncomePaise, {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {thisMonthOtherIncomes.length} entr
+                  {thisMonthOtherIncomes.length === 1 ? "y" : "ies"} in{" "}
+                  {currentYm}
+                </p>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                <TrendingUp className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
         </div>
       </section>
 

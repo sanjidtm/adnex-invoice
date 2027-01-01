@@ -3,12 +3,18 @@ import { requireSessionUser } from "@/lib/auth";
 import {
   dbAddCreditNote,
   dbAddCustomer,
+  dbAddExpense,
+  dbAddExpenseCategory,
   dbAddInvoice,
   dbAddItem,
+  dbAddOtherIncome,
   dbAddPayment,
   dbAddQuote,
   dbAddRecurringTemplate,
   dbConvertQuoteToInvoice,
+  dbDeleteExpense,
+  dbDeleteExpenseCategory,
+  dbDeleteOtherIncome,
   dbDeletePayment,
   dbGenerateInvoiceFromTemplate,
   dbIssueCreditNote,
@@ -16,7 +22,10 @@ import {
   dbMarkInvoiceAsSent,
   dbUpdateBusinessProfile,
   dbUpdateCreditNote,
+  dbUpdateExpense,
+  dbUpdateExpenseCategory,
   dbUpdateInvoice,
+  dbUpdateOtherIncome,
   dbUpdateQuote,
   dbUpdateRecurringTemplate,
   getFullState,
@@ -43,6 +52,15 @@ const ACTION_ROLES: Record<string, UserRole[]> = {
   generateInvoiceFromTemplate: ["Owner", "Admin"],
   addPayment: ["Owner", "Admin", "Cashier"],
   deletePayment: ["Owner", "Admin"],
+  addExpenseCategory: ["Owner", "Admin"],
+  updateExpenseCategory: ["Owner", "Admin"],
+  deleteExpenseCategory: ["Owner", "Admin"],
+  addExpense: ["Owner", "Admin"],
+  updateExpense: ["Owner", "Admin"],
+  deleteExpense: ["Owner", "Admin"],
+  addOtherIncome: ["Owner", "Admin"],
+  updateOtherIncome: ["Owner", "Admin"],
+  deleteOtherIncome: ["Owner", "Admin"],
 };
 
 export async function POST(req: NextRequest) {
@@ -182,6 +200,102 @@ export async function POST(req: NextRequest) {
       case "deletePayment":
         dbDeletePayment(String(payload.paymentId));
         break;
+      case "addExpenseCategory": {
+        const cat = dbAddExpenseCategory(String(payload.name ?? ""));
+        data = cat;
+        dbLogActivity(
+          user,
+          "expense_category_created",
+          `Added expense category "${cat.name}"`
+        );
+        break;
+      }
+      case "updateExpenseCategory": {
+        const cat = dbUpdateExpenseCategory(String(payload.id), {
+          name: payload.name !== undefined ? String(payload.name) : undefined,
+          isActive:
+            payload.isActive !== undefined
+              ? Boolean(payload.isActive)
+              : undefined,
+        });
+        data = cat;
+        dbLogActivity(
+          user,
+          "expense_category_updated",
+          `Updated expense category "${cat.name}" (${cat.isActive ? "Active" : "Inactive"})`
+        );
+        break;
+      }
+      case "deleteExpenseCategory": {
+        const deleted = dbDeleteExpenseCategory(String(payload.id));
+        data = deleted;
+        dbLogActivity(
+          user,
+          "expense_category_deleted",
+          `Deleted expense category "${deleted.name}"`
+        );
+        break;
+      }
+      case "addExpense": {
+        const exp = dbAddExpense(payload as never);
+        data = exp;
+        dbLogActivity(
+          user,
+          "expense_created",
+          `Added expense ₹${exp.amountInr} on ${exp.expenseDate}${exp.vendorName ? ` (${exp.vendorName})` : ""}`
+        );
+        break;
+      }
+      case "updateExpense": {
+        const exp = dbUpdateExpense(String(payload.id), payload.expense as never);
+        data = exp;
+        dbLogActivity(
+          user,
+          "expense_updated",
+          `Updated expense ₹${exp.amountInr} on ${exp.expenseDate}${exp.vendorName ? ` (${exp.vendorName})` : ""}`
+        );
+        break;
+      }
+      case "deleteExpense": {
+        const deleted = dbDeleteExpense(String(payload.id));
+        data = deleted;
+        dbLogActivity(
+          user,
+          "expense_deleted",
+          `Deleted expense ₹${deleted.amountInr} on ${deleted.expenseDate}${deleted.vendorName ? ` (${deleted.vendorName})` : ""}`
+        );
+        break;
+      }
+      case "addOtherIncome": {
+        const inc = dbAddOtherIncome(payload as never);
+        data = inc;
+        dbLogActivity(
+          user,
+          "other_income_created",
+          `Added other income ₹${inc.amountInr} (${inc.category}) on ${inc.incomeDate}`
+        );
+        break;
+      }
+      case "updateOtherIncome": {
+        const inc = dbUpdateOtherIncome(String(payload.id), payload.income as never);
+        data = inc;
+        dbLogActivity(
+          user,
+          "other_income_updated",
+          `Updated other income ₹${inc.amountInr} (${inc.category}) on ${inc.incomeDate}`
+        );
+        break;
+      }
+      case "deleteOtherIncome": {
+        const deleted = dbDeleteOtherIncome(String(payload.id));
+        data = deleted;
+        dbLogActivity(
+          user,
+          "other_income_deleted",
+          `Deleted other income ₹${deleted.amountInr} (${deleted.category}) on ${deleted.incomeDate}`
+        );
+        break;
+      }
     }
 
     const state = getFullState();
