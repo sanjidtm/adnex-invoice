@@ -7,15 +7,19 @@ import {
   dbAddExpenseCategory,
   dbAddInvoice,
   dbAddItem,
+  dbAddMoneyAccount,
   dbAddOtherIncome,
   dbAddPayment,
   dbAddQuote,
   dbAddRecurringTemplate,
+  dbAddTransfer,
   dbConvertQuoteToInvoice,
   dbDeleteExpense,
   dbDeleteExpenseCategory,
+  dbDeleteMoneyAccount,
   dbDeleteOtherIncome,
   dbDeletePayment,
+  dbDeleteTransfer,
   dbGenerateInvoiceFromTemplate,
   dbIssueCreditNote,
   dbLogActivity,
@@ -25,9 +29,12 @@ import {
   dbUpdateExpense,
   dbUpdateExpenseCategory,
   dbUpdateInvoice,
+  dbUpdateMoneyAccount,
   dbUpdateOtherIncome,
+  dbUpdatePaymentAccount,
   dbUpdateQuote,
   dbUpdateRecurringTemplate,
+  dbUpdateTransfer,
   getFullState,
 } from "@/lib/db";
 import { UserRole } from "@/types/invoice";
@@ -61,6 +68,13 @@ const ACTION_ROLES: Record<string, UserRole[]> = {
   addOtherIncome: ["Owner", "Admin"],
   updateOtherIncome: ["Owner", "Admin"],
   deleteOtherIncome: ["Owner", "Admin"],
+  addMoneyAccount: ["Owner", "Admin"],
+  updateMoneyAccount: ["Owner", "Admin"],
+  deleteMoneyAccount: ["Owner", "Admin"],
+  updatePaymentAccount: ["Owner", "Admin"],
+  addTransfer: ["Owner", "Admin"],
+  updateTransfer: ["Owner", "Admin"],
+  deleteTransfer: ["Owner", "Admin"],
 };
 
 export async function POST(req: NextRequest) {
@@ -293,6 +307,86 @@ export async function POST(req: NextRequest) {
           user,
           "other_income_deleted",
           `Deleted other income ₹${deleted.amountInr} (${deleted.category}) on ${deleted.incomeDate}`
+        );
+        break;
+      }
+      case "addMoneyAccount": {
+        const acc = dbAddMoneyAccount(payload as never);
+        data = acc;
+        dbLogActivity(
+          user,
+          "account_created",
+          `Added account "${acc.name}" (${acc.type}, opening ₹${acc.openingBalanceInr})`
+        );
+        break;
+      }
+      case "updateMoneyAccount": {
+        const acc = dbUpdateMoneyAccount(
+          String(payload.id),
+          (payload.updates ?? payload) as never
+        );
+        data = acc;
+        dbLogActivity(
+          user,
+          "account_updated",
+          `Updated account "${acc.name}" (${acc.isActive ? "Active" : "Inactive"})`
+        );
+        break;
+      }
+      case "deleteMoneyAccount": {
+        const deleted = dbDeleteMoneyAccount(String(payload.id));
+        data = deleted;
+        dbLogActivity(
+          user,
+          "account_deleted",
+          `Deleted account "${deleted.name}"`
+        );
+        break;
+      }
+      case "updatePaymentAccount": {
+        dbUpdatePaymentAccount(
+          String(payload.paymentId),
+          String(payload.accountId)
+        );
+        dbLogActivity(
+          user,
+          "payment_account_updated",
+          `Moved payment ${String(payload.paymentId)} to account ${String(
+            payload.accountId
+          )}`
+        );
+        break;
+      }
+      case "addTransfer": {
+        const tr = dbAddTransfer(payload as never);
+        data = tr;
+        dbLogActivity(
+          user,
+          "transfer_created",
+          `Transferred ₹${tr.amountInr} on ${tr.transferDate} (${tr.fromAccountId} → ${tr.toAccountId})`
+        );
+        break;
+      }
+      case "updateTransfer": {
+        const tr = dbUpdateTransfer(
+          String(payload.id),
+          payload.transfer as never
+        );
+        data = tr;
+        dbLogActivity(
+          user,
+          "transfer_updated",
+          `Updated transfer ₹${tr.amountInr} on ${tr.transferDate}`
+        );
+        break;
+      }
+      case "deleteTransfer": {
+        const deleted = dbDeleteTransfer(String(payload.id));
+        data = deleted;
+        dbLogActivity(
+          user,
+          "transfer_deleted",
+          `Deleted transfer ₹${deleted.amountInr} on ${deleted.transferDate}`
         );
         break;
       }

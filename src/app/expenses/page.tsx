@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { defaultAccountIdForPaymentMode } from "@/lib/accounts";
 import { formatDisplayDate, formatInrFromPaise, getTodayIso, toPaise } from "@/lib/gst";
 import { t } from "@/lib/i18n";
 import {
@@ -91,6 +92,7 @@ export default function ExpensesPage() {
     expenseCategories,
     expenses,
     otherIncomes,
+    accounts,
     addExpense,
     updateExpense,
     deleteExpense,
@@ -128,6 +130,7 @@ export default function ExpensesPage() {
   const [expVendor, setExpVendor] = useState("");
   const [expAmount, setExpAmount] = useState("");
   const [expMode, setExpMode] = useState<ExpensePaymentMode>("UPI");
+  const [expAccountId, setExpAccountId] = useState<string>("");
   const [expRef, setExpRef] = useState("");
   const [expNotes, setExpNotes] = useState("");
   const [expShowGst, setExpShowGst] = useState(false);
@@ -145,6 +148,7 @@ export default function ExpensesPage() {
   const [incFrom, setIncFrom] = useState("");
   const [incAmount, setIncAmount] = useState("");
   const [incMode, setIncMode] = useState<ExpensePaymentMode>("Bank Transfer");
+  const [incAccountId, setIncAccountId] = useState<string>("");
   const [incRef, setIncRef] = useState("");
   const [incNotes, setIncNotes] = useState("");
   const [incSaving, setIncSaving] = useState(false);
@@ -168,6 +172,14 @@ export default function ExpensesPage() {
     }
     return map;
   }, [expenseCategories]);
+
+  const accountMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of accounts) {
+      map.set(a.id, a.name);
+    }
+    return map;
+  }, [accounts]);
 
   const activeCategories = useMemo(
     () => expenseCategories.filter((c) => c.isActive),
@@ -266,6 +278,7 @@ export default function ExpensesPage() {
     setExpVendor("");
     setExpAmount("");
     setExpMode("UPI");
+    setExpAccountId(defaultAccountIdForPaymentMode("UPI", accounts));
     setExpRef("");
     setExpNotes("");
     setExpShowGst(false);
@@ -283,6 +296,7 @@ export default function ExpensesPage() {
     setExpVendor(exp.vendorName);
     setExpAmount(String(exp.amountInr));
     setExpMode(exp.paymentMode);
+    setExpAccountId(exp.accountId);
     setExpRef(exp.reference);
     setExpNotes(exp.notes);
     setExpShowGst(
@@ -320,6 +334,8 @@ export default function ExpensesPage() {
       vendorName: expVendor.trim(),
       amountInr: amountNum,
       paymentMode: expMode,
+      accountId:
+        expAccountId || defaultAccountIdForPaymentMode(expMode, accounts),
       reference: expRef.trim(),
       notes: expNotes.trim(),
       vendorGstin: expShowGst ? expVendorGstin.trim().toUpperCase() : "",
@@ -352,6 +368,7 @@ export default function ExpensesPage() {
     setIncFrom("");
     setIncAmount("");
     setIncMode("Bank Transfer");
+    setIncAccountId(defaultAccountIdForPaymentMode("Bank Transfer", accounts));
     setIncRef("");
     setIncNotes("");
     setShowIncomeForm(true);
@@ -365,6 +382,7 @@ export default function ExpensesPage() {
     setIncFrom(inc.receivedFrom);
     setIncAmount(String(inc.amountInr));
     setIncMode(inc.paymentMode);
+    setIncAccountId(inc.accountId);
     setIncRef(inc.reference);
     setIncNotes(inc.notes);
     setShowIncomeForm(true);
@@ -392,6 +410,8 @@ export default function ExpensesPage() {
       receivedFrom: incFrom.trim(),
       amountInr: amountNum,
       paymentMode: incMode,
+      accountId:
+        incAccountId || defaultAccountIdForPaymentMode(incMode, accounts),
       reference: incRef.trim(),
       notes: incNotes.trim(),
     };
@@ -728,6 +748,7 @@ export default function ExpensesPage() {
                     <th className="px-4 py-3">Category</th>
                     <th className="px-4 py-3">Vendor / Payee</th>
                     <th className="px-4 py-3">Mode</th>
+                    <th className="px-4 py-3">Account</th>
                     <th className="px-4 py-3">Ref / Notes</th>
                     <th className="px-4 py-3 text-right">Amount</th>
                     {canManage && <th className="px-4 py-3 text-right">Actions</th>}
@@ -757,6 +778,9 @@ export default function ExpensesPage() {
                         <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                           {exp.paymentMode}
                         </span>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-700">
+                        {accountMap.get(exp.accountId) ?? "Cash in Hand"}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate">
                         {[exp.reference, exp.notes].filter(Boolean).join(" • ") ||
@@ -832,6 +856,7 @@ export default function ExpensesPage() {
                     <th className="px-4 py-3">Source / Category</th>
                     <th className="px-4 py-3">Received From</th>
                     <th className="px-4 py-3">Mode</th>
+                    <th className="px-4 py-3">Account</th>
                     <th className="px-4 py-3">Ref / Notes</th>
                     <th className="px-4 py-3 text-right">Amount</th>
                     {canManage && <th className="px-4 py-3 text-right">Actions</th>}
@@ -853,6 +878,9 @@ export default function ExpensesPage() {
                         <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                           {inc.paymentMode}
                         </span>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-700">
+                        {accountMap.get(inc.accountId) ?? "Cash in Hand"}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate">
                         {[inc.reference, inc.notes].filter(Boolean).join(" • ") ||
@@ -1125,9 +1153,13 @@ export default function ExpensesPage() {
                   </label>
                   <select
                     value={expMode}
-                    onChange={(e) =>
-                      setExpMode(e.target.value as ExpensePaymentMode)
-                    }
+                    onChange={(e) => {
+                      const nextMode = e.target.value as ExpensePaymentMode;
+                      setExpMode(nextMode);
+                      setExpAccountId(
+                        defaultAccountIdForPaymentMode(nextMode, accounts)
+                      );
+                    }}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     {EXPENSE_PAYMENT_MODES.map((m) => (
@@ -1139,16 +1171,38 @@ export default function ExpensesPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700">
-                    Reference / Transaction ID
+                    Paid From Account *
                   </label>
-                  <input
-                    type="text"
-                    value={expRef}
-                    onChange={(e) => setExpRef(e.target.value)}
-                    placeholder="Optional UTR / receipt no."
+                  <select
+                    value={
+                      expAccountId ||
+                      defaultAccountIdForPaymentMode(expMode, accounts)
+                    }
+                    onChange={(e) => setExpAccountId(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                  >
+                    {accounts
+                      .filter((a) => a.isActive || a.id === expAccountId)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.type})
+                        </option>
+                      ))}
+                  </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Reference / Transaction ID
+                </label>
+                <input
+                  type="text"
+                  value={expRef}
+                  onChange={(e) => setExpRef(e.target.value)}
+                  placeholder="Optional UTR / receipt no."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
               </div>
 
               <div>
@@ -1331,9 +1385,13 @@ export default function ExpensesPage() {
                   </label>
                   <select
                     value={incMode}
-                    onChange={(e) =>
-                      setIncMode(e.target.value as ExpensePaymentMode)
-                    }
+                    onChange={(e) => {
+                      const nextMode = e.target.value as ExpensePaymentMode;
+                      setIncMode(nextMode);
+                      setIncAccountId(
+                        defaultAccountIdForPaymentMode(nextMode, accounts)
+                      );
+                    }}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     {EXPENSE_PAYMENT_MODES.map((m) => (
@@ -1345,16 +1403,38 @@ export default function ExpensesPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700">
-                    Reference
+                    Deposit To Account *
                   </label>
-                  <input
-                    type="text"
-                    value={incRef}
-                    onChange={(e) => setIncRef(e.target.value)}
-                    placeholder="Optional reference"
+                  <select
+                    value={
+                      incAccountId ||
+                      defaultAccountIdForPaymentMode(incMode, accounts)
+                    }
+                    onChange={(e) => setIncAccountId(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                  >
+                    {accounts
+                      .filter((a) => a.isActive || a.id === incAccountId)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.type})
+                        </option>
+                      ))}
+                  </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Reference
+                </label>
+                <input
+                  type="text"
+                  value={incRef}
+                  onChange={(e) => setIncRef(e.target.value)}
+                  placeholder="Optional reference"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
               </div>
 
               <div>

@@ -15,10 +15,14 @@ import {
   ArrowRight,
   Receipt,
   TrendingUp,
+  Landmark,
+  Banknote,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { computeAccountBalancePaise } from "@/lib/accounts";
 import { t } from "@/lib/i18n";
 import {
+  calculateInvoiceTotals,
   computeInvoiceFinancials,
   formatDisplayDate,
   formatInrFromPaise,
@@ -47,6 +51,8 @@ export default function DashboardPage() {
     quotes,
     expenses,
     otherIncomes,
+    accounts,
+    transfers,
   } = useDemoStore();
 
   const invoiceSummaries = useMemo(() => {
@@ -115,6 +121,56 @@ export default function DashboardPage() {
     (sum, inc) => sum + toPaise(inc.amountInr),
     0
   );
+
+  // Account balances
+  const accountBalances = accounts.map((acc) => ({
+    account: acc,
+    balancePaise: computeAccountBalancePaise(
+      acc,
+      payments,
+      otherIncomes,
+      expenses,
+      transfers
+    ),
+  }));
+  const totalBalancePaise = accountBalances.reduce(
+    (sum, a) => sum + a.balancePaise,
+    0
+  );
+  const cashBalancePaise = accountBalances
+    .filter((a) => a.account.type === "Cash")
+    .reduce((sum, a) => sum + a.balancePaise, 0);
+  const bankBalancePaise = accountBalances
+    .filter((a) => a.account.type === "Bank")
+    .reduce((sum, a) => sum + a.balancePaise, 0);
+
+  // This Month P&L (accrual: Sent+ invoices in current month net of issued credit notes + other income)
+  const thisMonthInvoiceGrossPaise = activeSummaries
+    .filter((s) => s.invoice.invoiceDate.startsWith(currentYm))
+    .reduce((sum, s) => sum + s.financials.totals.grandTotalPaise, 0);
+  const thisMonthIssuedCnPaise = creditNotes
+    .filter(
+      (cn) => cn.status === "Issued" && cn.creditDate.startsWith(currentYm)
+    )
+    .reduce((sum, cn) => {
+      const origInv = invoices.find((i) => i.id === cn.invoiceId);
+      const cust = origInv
+        ? customers.find((c) => c.id === origInv.customerId)
+        : undefined;
+      const cnTotals = calculateInvoiceTotals({
+        lines: cn.lines,
+        taxType: cn.taxType,
+        businessState: businessProfile.state,
+        customerState: cust?.state ?? businessProfile.state,
+      });
+      return sum + cnTotals.grandTotalPaise;
+    }, 0);
+  const thisMonthInvoiceIncomePaise =
+    thisMonthInvoiceGrossPaise - thisMonthIssuedCnPaise;
+  const thisMonthTotalIncomePaise =
+    thisMonthInvoiceIncomePaise + thisMonthOtherIncomePaise;
+  const thisMonthNetPlPaise =
+    thisMonthTotalIncomePaise - thisMonthExpensesPaise;
 
   const summaryCards = [
     {
@@ -220,29 +276,104 @@ export default function DashboardPage() {
           })}
         </div>
 
-        {/* This Month: Expenses & Other Income */}
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {/* Account Balances */}
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Link
-            href="/expenses"
+            href="/accounts"
             className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-500">
-                  {t(language, "dash_expenses_month")}
+                  {t(language, "dash_total_balance")}
                 </p>
                 <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
-                  {formatInrFromPaise(thisMonthExpensesPaise, {
+                  {formatInrFromPaise(totalBalancePaise, {
                     showDecimals: false,
                   })}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {thisMonthExpenses.length} entr
-                  {thisMonthExpenses.length === 1 ? "y" : "ies"} in {currentYm}
+                  Across {accounts.length} account
+                  {accounts.length === 1 ? "" : "s"}
                 </p>
               </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
-                <Receipt className="h-4 w-4" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                <Landmark className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/accounts"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_cash_in_hand")}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                  {formatInrFromPaise(cashBalancePaise, {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Cash account balance
+                </p>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+                <Banknote className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/accounts"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_bank_balance")}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                  {formatInrFromPaise(bankBalancePaise, {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Bank account balance
+                </p>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <Landmark className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
+        </div>
+
+        {/* This Month: Income, Other Income, Expenses, Net Profit/Loss */}
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Link
+            href="/reports"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_income_month")}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                  {formatInrFromPaise(thisMonthTotalIncomePaise, {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Invoices net CN + Other Income
+                </p>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <TrendingUp className="h-4 w-4" />
               </div>
             </div>
           </Link>
@@ -269,6 +400,69 @@ export default function DashboardPage() {
               </div>
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
                 <TrendingUp className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/expenses"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_expenses_month")}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+                  {formatInrFromPaise(thisMonthExpensesPaise, {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {thisMonthExpenses.length} entr
+                  {thisMonthExpenses.length === 1 ? "y" : "ies"} in {currentYm}
+                </p>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+                <Receipt className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/reports"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {t(language, "dash_net_pl_month")}
+                </p>
+                <p
+                  className={`mt-1.5 text-xl font-bold tracking-tight ${
+                    thisMonthNetPlPaise >= 0
+                      ? "text-emerald-700"
+                      : "text-rose-700"
+                  }`}
+                >
+                  {thisMonthNetPlPaise < 0 ? "−" : ""}
+                  {formatInrFromPaise(Math.abs(thisMonthNetPlPaise), {
+                    showDecimals: false,
+                  })}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {thisMonthNetPlPaise >= 0 ? "Net Profit" : "Net Loss"} (
+                  {currentYm})
+                </p>
+              </div>
+              <div
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  thisMonthNetPlPaise >= 0
+                    ? "bg-emerald-50 text-emerald-600"
+                    : "bg-rose-50 text-rose-600"
+                }`}
+              >
+                <IndianRupee className="h-4 w-4" />
               </div>
             </div>
           </Link>

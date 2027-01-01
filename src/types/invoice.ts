@@ -152,6 +152,7 @@ export interface Expense {
   vendorName: string;
   amountInr: number;
   paymentMode: ExpensePaymentMode;
+  accountId: string;
   reference: string;
   notes: string;
   vendorGstin: string;
@@ -173,7 +174,31 @@ export interface OtherIncome {
   receivedFrom: string;
   amountInr: number;
   paymentMode: ExpensePaymentMode;
+  accountId: string;
   reference: string;
+  notes: string;
+  createdAt: string;
+}
+
+export type MoneyAccountType = "Cash" | "Bank" | "UPI Wallet" | "Other";
+
+export interface MoneyAccount {
+  id: string;
+  name: string;
+  type: MoneyAccountType;
+  openingBalanceInr: number;
+  openingDate: string; // YYYY-MM-DD
+  notes: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface AccountTransfer {
+  id: string;
+  transferDate: string; // YYYY-MM-DD
+  fromAccountId: string;
+  toAccountId: string;
+  amountInr: number;
   notes: string;
   createdAt: string;
 }
@@ -184,6 +209,7 @@ export interface Payment {
   paymentDate: string; // YYYY-MM-DD
   amountInr: number;
   mode: PaymentMode;
+  accountId: string;
   note: string;
   createdAt: string;
 }

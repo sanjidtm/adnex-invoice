@@ -22,7 +22,14 @@ import {
 import { downloadCsv, downloadXlsx } from "@/lib/exports";
 import { PaymentMode } from "@/types/invoice";
 
-type PeriodPreset = "current_month" | "all_time" | "custom";
+type PeriodPreset =
+  | "current_month"
+  | "last_month"
+  | "this_quarter"
+  | "this_fy"
+  | "last_fy"
+  | "all_time"
+  | "custom";
 
 function getMonthBounds(ym: string): { from: string; to: string } {
   const [yStr, mStr] = ym.split("-");
@@ -33,6 +40,45 @@ function getMonthBounds(ym: string): { from: string; to: string } {
     from: `${yStr}-${mStr}-01`,
     to: `${yStr}-${mStr}-${String(lastDay).padStart(2, "0")}`,
   };
+}
+
+function getPresetBounds(
+  preset: Exclude<PeriodPreset, "custom">,
+  todayIso: string
+): { from: string; to: string } {
+  if (preset === "all_time") return { from: "", to: "" };
+  const [yStr, mStr] = todayIso.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr); // 1..12
+
+  if (preset === "current_month") {
+    return getMonthBounds(`${yStr}-${mStr}`);
+  }
+  if (preset === "last_month") {
+    const d = new Date(y, m - 2, 1);
+    const ly = d.getFullYear();
+    const lm = String(d.getMonth() + 1).padStart(2, "0");
+    return getMonthBounds(`${ly}-${lm}`);
+  }
+  if (preset === "this_quarter") {
+    const qStartMonth = Math.floor((m - 1) / 3) * 3 + 1;
+    const qEndMonth = qStartMonth + 2;
+    const lastDay = new Date(y, qEndMonth, 0).getDate();
+    return {
+      from: `${y}-${String(qStartMonth).padStart(2, "0")}-01`,
+      to: `${y}-${String(qEndMonth).padStart(2, "0")}-${String(lastDay).padStart(
+        2,
+        "0"
+      )}`,
+    };
+  }
+  // Indian Financial Year: April (4) to March (3)
+  const fyStartYear = m >= 4 ? y : y - 1;
+  if (preset === "this_fy") {
+    return { from: `${fyStartYear}-04-01`, to: `${fyStartYear + 1}-03-31` };
+  }
+  // last_fy
+  return { from: `${fyStartYear - 1}-04-01`, to: `${fyStartYear}-03-31` };
 }
 
 export default function ReportsPage() {
@@ -59,12 +105,10 @@ export default function ReportsPage() {
 
   const handlePresetChange = (next: PeriodPreset) => {
     setPreset(next);
-    if (next === "current_month") {
-      setFromDate(currentBounds.from);
-      setToDate(currentBounds.to);
-    } else if (next === "all_time") {
-      setFromDate("");
-      setToDate("");
+    if (next !== "custom") {
+      const bounds = getPresetBounds(next, today);
+      setFromDate(bounds.from);
+      setToDate(bounds.to);
     }
   };
 
@@ -350,11 +394,222 @@ export default function ReportsPage() {
     [otherIncomesInPeriod]
   );
 
+  // Profit & Loss + Cash-Flow Summary
+  const plSummary = useMemo(() => {
+    const invoiceGrossPaise = activeInvoicesInPeriod.reduce(
+      (sum, entry) => sum + entry.financials.totals.grandTotalPaise,
+      0
+    );
+    const issuedCreditNotesPaise = creditNotes
+      .filter((cn) => {
+        if (cn.status !== "Issued") return false;
+        if (fromDate && cn.creditDate < fromDate) return false;
+        if (toDate && cn.creditDate > toDate) return false;
+        return true;
+      })
+      .reduce((sum, cn) => {
+        const origInv = invoices.find((i) => i.id === cn.invoiceId);
+        const cust = origInv
+          ? customers.find((c) => c.id === origInv.customerId)
+          : undefined;
+        const cnTotals = calculateInvoiceTotals({
+          lines: cn.lines,
+          taxType: cn.taxType,
+          businessState: businessProfile.state,
+          customerState: cust?.state ?? businessProfile.state,
+        });
+        return sum + cnTotals.grandTotalPaise;
+      }, 0);
+
+    const invoiceIncomeNetPaise = invoiceGrossPaise - issuedCreditNotesPaise;
+    const totalIncomePaise = invoiceIncomeNetPaise + otherIncomesTotalPaise;
+    const netProfitLossPaise = totalIncomePaise - expensesTotalPaise;
+
+    // Cash-Flow Summary (actual money in vs out in period)
+    const invoicePaymentsCashInPaise = payments
+      .filter((p) => {
+        if (fromDate && p.paymentDate < fromDate) return false;
+        if (toDate && p.paymentDate > toDate) return false;
+        return true;
+      })
+      .reduce((sum, p) => sum + toPaise(p.amountInr), 0);
+    const cashInPaise = invoicePaymentsCashInPaise + otherIncomesTotalPaise;
+    const cashOutPaise = expensesTotalPaise;
+    const netCashFlowPaise = cashInPaise - cashOutPaise;
+
+    return {
+      invoiceGrossPaise,
+      issuedCreditNotesPaise,
+      invoiceIncomeNetPaise,
+      otherIncomesTotalPaise,
+      totalIncomePaise,
+      expensesTotalPaise,
+      netProfitLossPaise,
+      invoicePaymentsCashInPaise,
+      cashInPaise,
+      cashOutPaise,
+      netCashFlowPaise,
+    };
+  }, [
+    activeInvoicesInPeriod,
+    creditNotes,
+    invoices,
+    customers,
+    businessProfile.state,
+    fromDate,
+    toDate,
+    otherIncomesTotalPaise,
+    expensesTotalPaise,
+    payments,
+  ]);
+
+  // Last 12 Months P&L breakdown
+  const last12MonthsPl = useMemo(() => {
+    const [yStr, mStr] = currentYm.split("-");
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const months: Array<{
+      ym: string;
+      label: string;
+      incomePaise: number;
+      expensePaise: number;
+      netPaise: number;
+    }> = [];
+
+    for (let offset = 11; offset >= 0; offset -= 1) {
+      const d = new Date(y, m - 1 - offset, 1);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+        2,
+        "0"
+      )}`;
+      const label = d.toLocaleDateString("en-IN", {
+        month: "short",
+        year: "2-digit",
+      });
+
+      const invGross = invoices
+        .filter((inv) => inv.status !== "Draft" && inv.invoiceDate.startsWith(ym))
+        .reduce((sum, inv) => {
+          const cust = customers.find((c) => c.id === inv.customerId);
+          const totals = calculateInvoiceTotals({
+            lines: inv.lines,
+            taxType: inv.taxType,
+            businessState: businessProfile.state,
+            customerState: cust?.state ?? businessProfile.state,
+          });
+          return sum + totals.grandTotalPaise;
+        }, 0);
+
+      const cnOut = creditNotes
+        .filter((cn) => cn.status === "Issued" && cn.creditDate.startsWith(ym))
+        .reduce((sum, cn) => {
+          const origInv = invoices.find((i) => i.id === cn.invoiceId);
+          const cust = origInv
+            ? customers.find((c) => c.id === origInv.customerId)
+            : undefined;
+          const totals = calculateInvoiceTotals({
+            lines: cn.lines,
+            taxType: cn.taxType,
+            businessState: businessProfile.state,
+            customerState: cust?.state ?? businessProfile.state,
+          });
+          return sum + totals.grandTotalPaise;
+        }, 0);
+
+      const otherInc = otherIncomes
+        .filter((o) => o.incomeDate.startsWith(ym))
+        .reduce((sum, o) => sum + toPaise(o.amountInr), 0);
+
+      const exp = expenses
+        .filter((e) => e.expenseDate.startsWith(ym))
+        .reduce((sum, e) => sum + toPaise(e.amountInr), 0);
+
+      const incomePaise = invGross - cnOut + otherInc;
+      months.push({
+        ym,
+        label,
+        incomePaise,
+        expensePaise: exp,
+        netPaise: incomePaise - exp,
+      });
+    }
+    return months;
+  }, [
+    currentYm,
+    invoices,
+    creditNotes,
+    customers,
+    businessProfile.state,
+    otherIncomes,
+    expenses,
+  ]);
+
   // Export Handlers
   const periodLabel =
     preset === "all_time"
       ? "all-time"
       : `${fromDate || "start"}_to_${toDate || "end"}`;
+
+  const handleExportProfitLoss = (fmt: "csv" | "xlsx") => {
+    const headers = ["Section", "Line Item", "Amount (INR)"];
+    const rows: Array<Array<string | number>> = [
+      [
+        "Income (Accrual)",
+        "Invoice Income (Sent+ net of Issued Credit Notes)",
+        (plSummary.invoiceIncomeNetPaise / 100).toFixed(2),
+      ],
+      [
+        "Income (Accrual)",
+        "Other Income",
+        (plSummary.otherIncomesTotalPaise / 100).toFixed(2),
+      ],
+      [
+        "Income (Accrual)",
+        "Total Income",
+        (plSummary.totalIncomePaise / 100).toFixed(2),
+      ],
+      ...expensesByCategory.map((c) => [
+        "Expenses",
+        c.name,
+        (c.totalPaise / 100).toFixed(2),
+      ]),
+      [
+        "Expenses",
+        "Total Expenses",
+        (plSummary.expensesTotalPaise / 100).toFixed(2),
+      ],
+      [
+        "Profit & Loss",
+        plSummary.netProfitLossPaise >= 0 ? "Net Profit" : "Net Loss",
+        (plSummary.netProfitLossPaise / 100).toFixed(2),
+      ],
+      [
+        "Cash Flow",
+        "Money Received (Invoice Payments + Other Income)",
+        (plSummary.cashInPaise / 100).toFixed(2),
+      ],
+      [
+        "Cash Flow",
+        "Money Paid Out (Expenses)",
+        (plSummary.cashOutPaise / 100).toFixed(2),
+      ],
+      [
+        "Cash Flow",
+        "Net Cash Flow",
+        (plSummary.netCashFlowPaise / 100).toFixed(2),
+      ],
+    ];
+    if (fmt === "csv") {
+      downloadCsv(`adnex-profit-loss-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-profit-loss-${periodLabel}.xlsx`,
+        "Profit & Loss",
+        headers,
+        rows
+      );
+    }
+  };
 
   const handleExportExpenses = (fmt: "csv" | "xlsx") => {
     const headers = [
@@ -822,29 +1077,30 @@ export default function ReportsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
-          <button
-            type="button"
-            onClick={() => handlePresetChange("current_month")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              preset === "current_month"
-                ? "bg-blue-600 text-white"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            Current Month
-          </button>
-          <button
-            type="button"
-            onClick={() => handlePresetChange("all_time")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              preset === "all_time"
-                ? "bg-blue-600 text-white"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            All Time
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
+          {(
+            [
+              ["current_month", "This Month"],
+              ["last_month", "Last Month"],
+              ["this_quarter", "This Quarter"],
+              ["this_fy", "This FY"],
+              ["last_fy", "Last FY"],
+              ["all_time", "All Time"],
+            ] as Array<[Exclude<PeriodPreset, "custom">, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => handlePresetChange(key)}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                preset === key
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
           <input
             type="date"
             value={fromDate}
@@ -1127,6 +1383,279 @@ export default function ReportsPage() {
           </section>
         </div>
       </div>
+
+      {/* Profit & Loss & Cash-Flow Summary */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Profit &amp; Loss &amp; Cash-Flow Summary
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Accrual basis: Invoice income is recognised on invoice date for
+              Sent+ invoices net of issued credit notes, plus other income.
+              Transfers between accounts are excluded.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleExportProfitLoss("csv")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              P&amp;L CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportProfitLoss("xlsx")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              P&amp;L Excel
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Accrual P&L */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+              Profit &amp; Loss (Accrual Basis)
+            </h3>
+            <dl className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-slate-600">
+                  Invoice Income (Sent+ net of Credit Notes)
+                </dt>
+                <dd className="font-semibold text-slate-900">
+                  {formatInrFromPaise(plSummary.invoiceIncomeNetPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Other Income</dt>
+                <dd className="font-semibold text-slate-900">
+                  {formatInrFromPaise(plSummary.otherIncomesTotalPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-2">
+                <dt className="font-semibold text-slate-900">Total Income</dt>
+                <dd className="font-bold text-slate-900">
+                  {formatInrFromPaise(plSummary.totalIncomePaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="pt-2 border-t border-slate-200">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                Expenses by Category
+              </p>
+              {expensesByCategory.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No expenses in this period.
+                </p>
+              ) : (
+                <dl className="space-y-1 text-sm">
+                  {expensesByCategory.map((c) => (
+                    <div key={c.categoryId} className="flex justify-between">
+                      <dt className="text-slate-600">{c.name}</dt>
+                      <dd className="font-medium text-slate-800">
+                        {formatInrFromPaise(c.totalPaise, {
+                          showDecimals: true,
+                        })}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-sm">
+                <span className="font-semibold text-slate-900">
+                  Total Expenses
+                </span>
+                <span className="font-bold text-rose-700">
+                  {formatInrFromPaise(plSummary.expensesTotalPaise, {
+                    showDecimals: true,
+                  })}
+                </span>
+              </div>
+            </div>
+
+            <div
+              className={`flex items-center justify-between rounded-lg border px-3.5 py-2.5 ${
+                plSummary.netProfitLossPaise >= 0
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                  : "border-rose-200 bg-rose-50 text-rose-900"
+              }`}
+            >
+              <span className="text-sm font-bold">
+                {plSummary.netProfitLossPaise >= 0
+                  ? "Net Profit"
+                  : "Net Loss"}
+              </span>
+              <span className="text-lg font-bold">
+                {plSummary.netProfitLossPaise < 0 ? "−" : ""}
+                {formatInrFromPaise(Math.abs(plSummary.netProfitLossPaise), {
+                  showDecimals: true,
+                })}
+              </span>
+            </div>
+          </div>
+
+          {/* Cash-Flow Summary */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+              Cash Flow (Actual Money In vs Money Out)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Shows actual money received (invoice payments + other income)
+              versus money paid out (expenses) in the selected period.
+            </p>
+            <dl className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Invoice Payments Received</dt>
+                <dd className="font-semibold text-slate-900">
+                  {formatInrFromPaise(plSummary.invoicePaymentsCashInPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Other Income Received</dt>
+                <dd className="font-semibold text-slate-900">
+                  {formatInrFromPaise(plSummary.otherIncomesTotalPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-2">
+                <dt className="font-semibold text-slate-900">
+                  Total Money Received
+                </dt>
+                <dd className="font-bold text-emerald-700">
+                  {formatInrFromPaise(plSummary.cashInPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="font-semibold text-slate-900">
+                  Total Money Paid Out (Expenses)
+                </dt>
+                <dd className="font-bold text-rose-700">
+                  {formatInrFromPaise(plSummary.cashOutPaise, {
+                    showDecimals: true,
+                  })}
+                </dd>
+              </div>
+            </dl>
+
+            <div
+              className={`flex items-center justify-between rounded-lg border px-3.5 py-2.5 ${
+                plSummary.netCashFlowPaise >= 0
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                  : "border-rose-200 bg-rose-50 text-rose-900"
+              }`}
+            >
+              <span className="text-sm font-bold">Net Cash Flow</span>
+              <span className="text-lg font-bold">
+                {plSummary.netCashFlowPaise < 0 ? "−" : ""}
+                {formatInrFromPaise(Math.abs(plSummary.netCashFlowPaise), {
+                  showDecimals: true,
+                })}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Last 12 Months Summary */}
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            Last 12 Months (Income vs Expense vs Net)
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="border-b border-slate-200 text-slate-500">
+                <tr>
+                  <th className="py-2 text-left">Month</th>
+                  <th className="py-2 text-right">Income</th>
+                  <th className="py-2 text-right">Expenses</th>
+                  <th className="py-2 text-right">Net Profit/Loss</th>
+                  <th className="py-2 pl-4 text-left w-48">Bar</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(() => {
+                  const maxVal = Math.max(
+                    1,
+                    ...last12MonthsPl.map((r) =>
+                      Math.max(r.incomePaise, r.expensePaise)
+                    )
+                  );
+                  return last12MonthsPl.map((row) => (
+                    <tr key={row.ym}>
+                      <td className="py-1.5 font-medium text-slate-700">
+                        {row.label}
+                      </td>
+                      <td className="py-1.5 text-right text-slate-900">
+                        {formatInrFromPaise(row.incomePaise, {
+                          showDecimals: false,
+                        })}
+                      </td>
+                      <td className="py-1.5 text-right text-rose-700">
+                        {formatInrFromPaise(row.expensePaise, {
+                          showDecimals: false,
+                        })}
+                      </td>
+                      <td
+                        className={`py-1.5 text-right font-semibold ${
+                          row.netPaise >= 0
+                            ? "text-emerald-700"
+                            : "text-rose-700"
+                        }`}
+                      >
+                        {row.netPaise < 0 ? "−" : ""}
+                        {formatInrFromPaise(Math.abs(row.netPaise), {
+                          showDecimals: false,
+                        })}
+                      </td>
+                      <td className="py-1.5 pl-4">
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full rounded bg-slate-100 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500"
+                              style={{
+                                width: `${Math.round(
+                                  (row.incomePaise / maxVal) * 100
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                          <div className="h-1.5 w-full rounded bg-slate-100 overflow-hidden">
+                            <div
+                              className="h-full bg-rose-400"
+                              style={{
+                                width: `${Math.round(
+                                  (row.expensePaise / maxVal) * 100
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  ));
+                })()}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
       {/* Expenses & Other Income Summary */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">

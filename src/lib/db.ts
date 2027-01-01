@@ -11,6 +11,7 @@ import {
   toPaise,
 } from "@/lib/gst";
 import {
+  AccountTransfer,
   ActivityLogEntry,
   AppSettings,
   BusinessProfile,
@@ -25,6 +26,8 @@ import {
   InvoiceStatus,
   InvoiceTaxType,
   ItemService,
+  MoneyAccount,
+  MoneyAccountType,
   OtherIncome,
   OtherIncomeCategory,
   Payment,
@@ -58,6 +61,8 @@ export interface PersistedState {
   expenseCategories: ExpenseCategory[];
   expenses: Expense[];
   otherIncomes: OtherIncome[];
+  accounts: MoneyAccount[];
+  transfers: AccountTransfer[];
   counters: Record<DocCounterType, NumberingCounter>;
   appSettings: AppSettings;
 }
@@ -352,6 +357,27 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS money_accounts (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      type TEXT NOT NULL,
+      opening_balance_inr REAL NOT NULL DEFAULT 0,
+      opening_date TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS account_transfers (
+      id TEXT PRIMARY KEY,
+      transfer_date TEXT NOT NULL,
+      from_account_id TEXT NOT NULL REFERENCES money_accounts(id),
+      to_account_id TEXT NOT NULL REFERENCES money_accounts(id),
+      amount_inr REAL NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   try {
@@ -361,6 +387,21 @@ function initSchemaAndSeed(db: DatabaseSync): void {
   }
   try {
     db.exec("ALTER TABLE business_profile ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+  } catch {
+    // column already exists
+  }
+  try {
+    db.exec("ALTER TABLE payments ADD COLUMN account_id TEXT NOT NULL DEFAULT 'acc-cash'");
+  } catch {
+    // column already exists
+  }
+  try {
+    db.exec("ALTER TABLE expenses ADD COLUMN account_id TEXT NOT NULL DEFAULT 'acc-cash'");
+  } catch {
+    // column already exists
+  }
+  try {
+    db.exec("ALTER TABLE other_income ADD COLUMN account_id TEXT NOT NULL DEFAULT 'acc-cash'");
   } catch {
     // column already exists
   }
@@ -441,6 +482,21 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       defaultCategories.forEach((catName, idx) => {
         insertCat.run(`expcat-${idx + 1}`, catName, now);
       });
+    }
+
+    const accCount = db
+      .prepare("SELECT COUNT(*) AS count FROM money_accounts")
+      .get() as { count: number };
+    if (accCount.count === 0) {
+      const now = new Date().toISOString();
+      const todayIso = getTodayIso();
+      const insertAcc = db.prepare(
+        `INSERT INTO money_accounts (
+          id, name, type, opening_balance_inr, opening_date, notes, is_active, created_at
+        ) VALUES (?, ?, ?, 0, ?, '', 1, ?)`
+      );
+      insertAcc.run("acc-cash", "Cash in Hand", "Cash", todayIso, now);
+      insertAcc.run("acc-bank", "Bank Account", "Bank", todayIso, now);
     }
   });
 }
@@ -647,6 +703,7 @@ export function getFullState(): PersistedState {
     paymentDate: String(p.payment_date),
     amountInr: Number(p.amount_inr),
     mode: String(p.mode) as PaymentMode,
+    accountId: String(p.account_id ?? "acc-cash"),
     note: String(p.note),
     createdAt: String(p.created_at),
   }));
@@ -681,6 +738,7 @@ export function getFullState(): PersistedState {
     vendorName: String(e.vendor_name ?? ""),
     amountInr: Number(e.amount_inr),
     paymentMode: String(e.payment_mode) as ExpensePaymentMode,
+    accountId: String(e.account_id ?? "acc-cash"),
     reference: String(e.reference ?? ""),
     notes: String(e.notes ?? ""),
     vendorGstin: String(e.vendor_gstin ?? ""),
@@ -699,9 +757,37 @@ export function getFullState(): PersistedState {
     receivedFrom: String(o.received_from ?? ""),
     amountInr: Number(o.amount_inr),
     paymentMode: String(o.payment_mode) as ExpensePaymentMode,
+    accountId: String(o.account_id ?? "acc-cash"),
     reference: String(o.reference ?? ""),
     notes: String(o.notes ?? ""),
     createdAt: String(o.created_at),
+  }));
+
+  const accountRows = db
+    .prepare("SELECT * FROM money_accounts ORDER BY created_at ASC")
+    .all() as Array<Record<string, unknown>>;
+  const accounts: MoneyAccount[] = accountRows.map((a) => ({
+    id: String(a.id),
+    name: String(a.name),
+    type: String(a.type) as MoneyAccountType,
+    openingBalanceInr: Number(a.opening_balance_inr ?? 0),
+    openingDate: String(a.opening_date),
+    notes: String(a.notes ?? ""),
+    isActive: Number(a.is_active) === 1,
+    createdAt: String(a.created_at),
+  }));
+
+  const transferRows = db
+    .prepare("SELECT * FROM account_transfers ORDER BY transfer_date DESC, created_at DESC")
+    .all() as Array<Record<string, unknown>>;
+  const transfers: AccountTransfer[] = transferRows.map((tr) => ({
+    id: String(tr.id),
+    transferDate: String(tr.transfer_date),
+    fromAccountId: String(tr.from_account_id),
+    toAccountId: String(tr.to_account_id),
+    amountInr: Number(tr.amount_inr),
+    notes: String(tr.notes ?? ""),
+    createdAt: String(tr.created_at),
   }));
 
   return {
@@ -716,6 +802,8 @@ export function getFullState(): PersistedState {
     expenseCategories,
     expenses,
     otherIncomes,
+    accounts,
+    transfers,
     counters,
     appSettings,
   };
@@ -1515,8 +1603,36 @@ export function dbGenerateInvoiceFromTemplate(templateId: string): Invoice {
   });
 }
 
+function resolveAndValidateAccountId(
+  db: DatabaseSync,
+  accountId: string | undefined,
+  mode: string
+): string {
+  const candidate = String(accountId ?? "").trim();
+  if (candidate) {
+    const found = db
+      .prepare("SELECT id FROM money_accounts WHERE id = ?")
+      .get(candidate) as { id: string } | undefined;
+    if (!found) {
+      throw new Error("Selected account does not exist.");
+    }
+    return found.id;
+  }
+  const preferredId = mode === "Cash" ? "acc-cash" : "acc-bank";
+  const pref = db
+    .prepare("SELECT id FROM money_accounts WHERE id = ?")
+    .get(preferredId) as { id: string } | undefined;
+  if (pref) return pref.id;
+  const fallback = db
+    .prepare("SELECT id FROM money_accounts ORDER BY created_at ASC LIMIT 1")
+    .get() as { id: string } | undefined;
+  return fallback?.id ?? "acc-cash";
+}
+
 export function dbAddPayment(
-  payment: Omit<Payment, "id" | "createdAt">
+  payment: Omit<Payment, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): Payment {
   const db = getDb();
   return withTransaction(db, () => {
@@ -1551,26 +1667,53 @@ export function dbAddPayment(
       );
     }
 
+    const accountId = resolveAndValidateAccountId(
+      db,
+      payment.accountId,
+      payment.mode
+    );
+
     const created: Payment = {
       ...payment,
+      accountId,
       id: `pay-${Date.now()}`,
       createdAt: new Date().toISOString(),
     };
     db.prepare(
-      `INSERT INTO payments (id, invoice_id, payment_date, amount_inr, mode, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO payments (id, invoice_id, payment_date, amount_inr, mode, account_id, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       created.id,
       created.invoiceId,
       created.paymentDate,
       created.amountInr,
       created.mode,
+      created.accountId,
       created.note,
       created.createdAt
     );
 
     return created;
   });
+}
+
+export function dbUpdatePaymentAccount(
+  paymentId: string,
+  accountId: string
+): void {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT id FROM payments WHERE id = ?")
+    .get(paymentId) as { id: string } | undefined;
+  if (!existing) throw new Error("Payment not found.");
+  const acc = db
+    .prepare("SELECT id FROM money_accounts WHERE id = ?")
+    .get(accountId) as { id: string } | undefined;
+  if (!acc) throw new Error("Selected account does not exist.");
+  db.prepare("UPDATE payments SET account_id = ? WHERE id = ?").run(
+    accountId,
+    paymentId
+  );
 }
 
 export function dbDeletePayment(paymentId: string): void {
@@ -2209,13 +2352,16 @@ export function dbDeleteExpenseCategory(id: string): { name: string } {
 
 function validateExpensePayload(
   db: DatabaseSync,
-  payload: Omit<Expense, "id" | "createdAt">
+  payload: Omit<Expense, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): {
   expenseDate: string;
   categoryId: string;
   vendorName: string;
   amountInr: number;
   paymentMode: ExpensePaymentMode;
+  accountId: string;
   reference: string;
   notes: string;
   vendorGstin: string;
@@ -2252,12 +2398,18 @@ function validateExpensePayload(
   if (!Number.isFinite(gstAmountInr) || gstAmountInr < 0) {
     throw new Error("GST amount cannot be negative.");
   }
+  const accountId = resolveAndValidateAccountId(
+    db,
+    payload.accountId,
+    paymentMode
+  );
   return {
     expenseDate,
     categoryId,
     vendorName: String(payload.vendorName ?? "").trim(),
     amountInr: Math.round(amountInr * 100) / 100,
     paymentMode,
+    accountId,
     reference: String(payload.reference ?? "").trim(),
     notes: String(payload.notes ?? "").trim(),
     vendorGstin: String(payload.vendorGstin ?? "").trim().toUpperCase(),
@@ -2267,7 +2419,9 @@ function validateExpensePayload(
 }
 
 export function dbAddExpense(
-  payload: Omit<Expense, "id" | "createdAt">
+  payload: Omit<Expense, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): Expense {
   const db = getDb();
   const clean = validateExpensePayload(db, payload);
@@ -2280,8 +2434,8 @@ export function dbAddExpense(
     db.prepare(
       `INSERT INTO expenses (
         id, expense_date, category_id, vendor_name, amount_inr, payment_mode,
-        reference, notes, vendor_gstin, gst_rate, gst_amount_inr, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        account_id, reference, notes, vendor_gstin, gst_rate, gst_amount_inr, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       entry.id,
       entry.expenseDate,
@@ -2289,6 +2443,7 @@ export function dbAddExpense(
       entry.vendorName,
       entry.amountInr,
       entry.paymentMode,
+      entry.accountId,
       entry.reference,
       entry.notes,
       entry.vendorGstin,
@@ -2302,7 +2457,9 @@ export function dbAddExpense(
 
 export function dbUpdateExpense(
   id: string,
-  payload: Omit<Expense, "id" | "createdAt">
+  payload: Omit<Expense, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): Expense {
   const db = getDb();
   const existing = db
@@ -2316,7 +2473,7 @@ export function dbUpdateExpense(
     db.prepare(
       `UPDATE expenses SET
         expense_date = ?, category_id = ?, vendor_name = ?, amount_inr = ?,
-        payment_mode = ?, reference = ?, notes = ?, vendor_gstin = ?,
+        payment_mode = ?, account_id = ?, reference = ?, notes = ?, vendor_gstin = ?,
         gst_rate = ?, gst_amount_inr = ?
        WHERE id = ?`
     ).run(
@@ -2325,6 +2482,7 @@ export function dbUpdateExpense(
       clean.vendorName,
       clean.amountInr,
       clean.paymentMode,
+      clean.accountId,
       clean.reference,
       clean.notes,
       clean.vendorGstin,
@@ -2365,13 +2523,17 @@ export function dbDeleteExpense(id: string): {
 }
 
 function validateOtherIncomePayload(
-  payload: Omit<OtherIncome, "id" | "createdAt">
+  db: DatabaseSync,
+  payload: Omit<OtherIncome, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): {
   incomeDate: string;
   category: OtherIncomeCategory;
   receivedFrom: string;
   amountInr: number;
   paymentMode: ExpensePaymentMode;
+  accountId: string;
   reference: string;
   notes: string;
 } {
@@ -2391,22 +2553,30 @@ function validateOtherIncomePayload(
   if (!VALID_EXPENSE_MODES.includes(paymentMode)) {
     throw new Error("Invalid payment mode.");
   }
+  const accountId = resolveAndValidateAccountId(
+    db,
+    payload.accountId,
+    paymentMode
+  );
   return {
     incomeDate,
     category,
     receivedFrom: String(payload.receivedFrom ?? "").trim(),
     amountInr: Math.round(amountInr * 100) / 100,
     paymentMode,
+    accountId,
     reference: String(payload.reference ?? "").trim(),
     notes: String(payload.notes ?? "").trim(),
   };
 }
 
 export function dbAddOtherIncome(
-  payload: Omit<OtherIncome, "id" | "createdAt">
+  payload: Omit<OtherIncome, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): OtherIncome {
   const db = getDb();
-  const clean = validateOtherIncomePayload(payload);
+  const clean = validateOtherIncomePayload(db, payload);
   const entry: OtherIncome = {
     id: `inc-${crypto.randomUUID()}`,
     ...clean,
@@ -2416,8 +2586,8 @@ export function dbAddOtherIncome(
     db.prepare(
       `INSERT INTO other_income (
         id, income_date, category, received_from, amount_inr, payment_mode,
-        reference, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        account_id, reference, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       entry.id,
       entry.incomeDate,
@@ -2425,6 +2595,7 @@ export function dbAddOtherIncome(
       entry.receivedFrom,
       entry.amountInr,
       entry.paymentMode,
+      entry.accountId,
       entry.reference,
       entry.notes,
       entry.createdAt
@@ -2435,7 +2606,9 @@ export function dbAddOtherIncome(
 
 export function dbUpdateOtherIncome(
   id: string,
-  payload: Omit<OtherIncome, "id" | "createdAt">
+  payload: Omit<OtherIncome, "id" | "createdAt" | "accountId"> & {
+    accountId?: string;
+  }
 ): OtherIncome {
   const db = getDb();
   const existing = db
@@ -2444,12 +2617,12 @@ export function dbUpdateOtherIncome(
   if (!existing) {
     throw new Error("Other income entry not found.");
   }
-  const clean = validateOtherIncomePayload(payload);
+  const clean = validateOtherIncomePayload(db, payload);
   withTransaction(db, () => {
     db.prepare(
       `UPDATE other_income SET
         income_date = ?, category = ?, received_from = ?, amount_inr = ?,
-        payment_mode = ?, reference = ?, notes = ?
+        payment_mode = ?, account_id = ?, reference = ?, notes = ?
        WHERE id = ?`
     ).run(
       clean.incomeDate,
@@ -2457,6 +2630,7 @@ export function dbUpdateOtherIncome(
       clean.receivedFrom,
       clean.amountInr,
       clean.paymentMode,
+      clean.accountId,
       clean.reference,
       clean.notes,
       id
@@ -2488,5 +2662,305 @@ export function dbDeleteOtherIncome(id: string): {
     amountInr: Number(existing.amount_inr),
     incomeDate: String(existing.income_date),
     category: String(existing.category),
+  };
+}
+
+const VALID_ACCOUNT_TYPES: MoneyAccountType[] = [
+  "Cash",
+  "Bank",
+  "UPI Wallet",
+  "Other",
+];
+
+export function dbAddMoneyAccount(
+  payload: Omit<MoneyAccount, "id" | "isActive" | "createdAt">
+): MoneyAccount {
+  const db = getDb();
+  const name = String(payload.name ?? "").trim();
+  if (!name) throw new Error("Account name is required.");
+  if (!VALID_ACCOUNT_TYPES.includes(payload.type)) {
+    throw new Error("Invalid account type.");
+  }
+  const dup = db
+    .prepare("SELECT id FROM money_accounts WHERE LOWER(name) = LOWER(?)")
+    .get(name) as { id: string } | undefined;
+  if (dup) throw new Error(`Account "${name}" already exists.`);
+
+  const openingBalanceInr = Number(payload.openingBalanceInr ?? 0);
+  if (!Number.isFinite(openingBalanceInr)) {
+    throw new Error("Invalid opening balance.");
+  }
+  const openingDate =
+    String(payload.openingDate ?? "").trim() || getTodayIso();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(openingDate)) {
+    throw new Error("Valid opening date (YYYY-MM-DD) is required.");
+  }
+
+  const entry: MoneyAccount = {
+    id: `acc-${crypto.randomUUID()}`,
+    name,
+    type: payload.type,
+    openingBalanceInr: Math.round(openingBalanceInr * 100) / 100,
+    openingDate,
+    notes: String(payload.notes ?? "").trim(),
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.prepare(
+    `INSERT INTO money_accounts (
+      id, name, type, opening_balance_inr, opening_date, notes, is_active, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`
+  ).run(
+    entry.id,
+    entry.name,
+    entry.type,
+    entry.openingBalanceInr,
+    entry.openingDate,
+    entry.notes,
+    entry.createdAt
+  );
+  return entry;
+}
+
+export function dbUpdateMoneyAccount(
+  id: string,
+  updates: Partial<
+    Pick<
+      MoneyAccount,
+      "name" | "type" | "openingBalanceInr" | "openingDate" | "notes" | "isActive"
+    >
+  >
+): MoneyAccount {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM money_accounts WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+  if (!existing) throw new Error("Account not found.");
+
+  const nextName =
+    updates.name !== undefined ? updates.name.trim() : String(existing.name);
+  if (!nextName) throw new Error("Account name is required.");
+  const dup = db
+    .prepare(
+      "SELECT id FROM money_accounts WHERE LOWER(name) = LOWER(?) AND id != ?"
+    )
+    .get(nextName, id) as { id: string } | undefined;
+  if (dup) throw new Error(`Account "${nextName}" already exists.`);
+
+  const nextType =
+    updates.type !== undefined
+      ? updates.type
+      : (String(existing.type) as MoneyAccountType);
+  if (!VALID_ACCOUNT_TYPES.includes(nextType)) {
+    throw new Error("Invalid account type.");
+  }
+
+  const nextOpening =
+    updates.openingBalanceInr !== undefined
+      ? Number(updates.openingBalanceInr)
+      : Number(existing.opening_balance_inr);
+  if (!Number.isFinite(nextOpening)) {
+    throw new Error("Invalid opening balance.");
+  }
+
+  const nextOpeningDate =
+    updates.openingDate !== undefined
+      ? updates.openingDate.trim()
+      : String(existing.opening_date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextOpeningDate)) {
+    throw new Error("Valid opening date (YYYY-MM-DD) is required.");
+  }
+
+  const nextNotes =
+    updates.notes !== undefined
+      ? updates.notes.trim()
+      : String(existing.notes ?? "");
+  const nextActive =
+    updates.isActive !== undefined
+      ? updates.isActive
+      : Number(existing.is_active) === 1;
+
+  db.prepare(
+    `UPDATE money_accounts SET
+      name = ?, type = ?, opening_balance_inr = ?, opening_date = ?, notes = ?, is_active = ?
+     WHERE id = ?`
+  ).run(
+    nextName,
+    nextType,
+    Math.round(nextOpening * 100) / 100,
+    nextOpeningDate,
+    nextNotes,
+    nextActive ? 1 : 0,
+    id
+  );
+
+  return {
+    id,
+    name: nextName,
+    type: nextType,
+    openingBalanceInr: Math.round(nextOpening * 100) / 100,
+    openingDate: nextOpeningDate,
+    notes: nextNotes,
+    isActive: nextActive,
+    createdAt: String(existing.created_at),
+  };
+}
+
+export function dbDeleteMoneyAccount(id: string): { name: string } {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT name FROM money_accounts WHERE id = ?")
+    .get(id) as { name: string } | undefined;
+  if (!existing) throw new Error("Account not found.");
+
+  const payCount = (
+    db
+      .prepare("SELECT COUNT(*) AS count FROM payments WHERE account_id = ?")
+      .get(id) as { count: number }
+  ).count;
+  const expCount = (
+    db
+      .prepare("SELECT COUNT(*) AS count FROM expenses WHERE account_id = ?")
+      .get(id) as { count: number }
+  ).count;
+  const incCount = (
+    db
+      .prepare("SELECT COUNT(*) AS count FROM other_income WHERE account_id = ?")
+      .get(id) as { count: number }
+  ).count;
+  const trCount = (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM account_transfers WHERE from_account_id = ? OR to_account_id = ?"
+      )
+      .get(id, id) as { count: number }
+  ).count;
+
+  if (payCount + expCount + incCount + trCount > 0) {
+    throw new Error(
+      `Cannot delete "${existing.name}" because it has linked transactions. Deactivate it instead.`
+    );
+  }
+  db.prepare("DELETE FROM money_accounts WHERE id = ?").run(id);
+  return { name: existing.name };
+}
+
+function validateTransferPayload(
+  db: DatabaseSync,
+  payload: Omit<AccountTransfer, "id" | "createdAt">
+): {
+  transferDate: string;
+  fromAccountId: string;
+  toAccountId: string;
+  amountInr: number;
+  notes: string;
+} {
+  const transferDate = String(payload.transferDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(transferDate)) {
+    throw new Error("Valid transfer date (YYYY-MM-DD) is required.");
+  }
+  const fromAccountId = String(payload.fromAccountId ?? "").trim();
+  const toAccountId = String(payload.toAccountId ?? "").trim();
+  if (!fromAccountId || !toAccountId) {
+    throw new Error("Both source and destination accounts are required.");
+  }
+  if (fromAccountId === toAccountId) {
+    throw new Error("From and To accounts must be different.");
+  }
+  const fromAcc = db
+    .prepare("SELECT id FROM money_accounts WHERE id = ?")
+    .get(fromAccountId) as { id: string } | undefined;
+  const toAcc = db
+    .prepare("SELECT id FROM money_accounts WHERE id = ?")
+    .get(toAccountId) as { id: string } | undefined;
+  if (!fromAcc || !toAcc) {
+    throw new Error("Selected account does not exist.");
+  }
+  const amountInr = Number(payload.amountInr);
+  if (!Number.isFinite(amountInr) || amountInr <= 0) {
+    throw new Error("Transfer amount must be greater than zero.");
+  }
+  return {
+    transferDate,
+    fromAccountId,
+    toAccountId,
+    amountInr: Math.round(amountInr * 100) / 100,
+    notes: String(payload.notes ?? "").trim(),
+  };
+}
+
+export function dbAddTransfer(
+  payload: Omit<AccountTransfer, "id" | "createdAt">
+): AccountTransfer {
+  const db = getDb();
+  const clean = validateTransferPayload(db, payload);
+  const entry: AccountTransfer = {
+    id: `tr-${crypto.randomUUID()}`,
+    ...clean,
+    createdAt: new Date().toISOString(),
+  };
+  withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO account_transfers (
+        id, transfer_date, from_account_id, to_account_id, amount_inr, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      entry.id,
+      entry.transferDate,
+      entry.fromAccountId,
+      entry.toAccountId,
+      entry.amountInr,
+      entry.notes,
+      entry.createdAt
+    );
+  });
+  return entry;
+}
+
+export function dbUpdateTransfer(
+  id: string,
+  payload: Omit<AccountTransfer, "id" | "createdAt">
+): AccountTransfer {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT created_at FROM account_transfers WHERE id = ?")
+    .get(id) as { created_at: string } | undefined;
+  if (!existing) throw new Error("Transfer not found.");
+  const clean = validateTransferPayload(db, payload);
+  withTransaction(db, () => {
+    db.prepare(
+      `UPDATE account_transfers SET
+        transfer_date = ?, from_account_id = ?, to_account_id = ?, amount_inr = ?, notes = ?
+       WHERE id = ?`
+    ).run(
+      clean.transferDate,
+      clean.fromAccountId,
+      clean.toAccountId,
+      clean.amountInr,
+      clean.notes,
+      id
+    );
+  });
+  return {
+    id,
+    ...clean,
+    createdAt: existing.created_at,
+  };
+}
+
+export function dbDeleteTransfer(id: string): {
+  amountInr: number;
+  transferDate: string;
+} {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT amount_inr, transfer_date FROM account_transfers WHERE id = ?")
+    .get(id) as { amount_inr: number; transfer_date: string } | undefined;
+  if (!existing) throw new Error("Transfer not found.");
+  db.prepare("DELETE FROM account_transfers WHERE id = ?").run(id);
+  return {
+    amountInr: Number(existing.amount_inr),
+    transferDate: String(existing.transfer_date),
   };
 }

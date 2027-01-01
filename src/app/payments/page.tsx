@@ -11,6 +11,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { defaultAccountIdForPaymentMode } from "@/lib/accounts";
 import {
   computeInvoiceFinancials,
   formatDisplayDate,
@@ -28,14 +29,19 @@ const PAYMENT_MODES: PaymentMode[] = [
 
 export default function PaymentsPage() {
   const {
+    currentUser,
     businessProfile,
     customers,
     invoices,
     creditNotes,
     payments,
+    accounts,
     addPayment,
+    updatePaymentAccount,
     deletePayment,
   } = useDemoStore();
+  const canManageAccounts =
+    currentUser?.role === "Owner" || currentUser?.role === "Admin";
 
   const duesList = useMemo(() => {
     return invoices
@@ -59,12 +65,15 @@ export default function PaymentsPage() {
   const [paymentDate, setPaymentDate] = useState<string>(getTodayIso());
   const [amountInput, setAmountInput] = useState<string>("");
   const [mode, setMode] = useState<PaymentMode>("UPI");
+  const [accountId, setAccountId] = useState<string>("");
   const [note, setNote] = useState<string>("");
   const [formError, setFormError] = useState<string>("");
   const [successMsg, setSuccessMsg] = useState<string>("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const activeInvoiceId = selectedInvoiceId || duesList[0]?.invoice.id || "";
+  const effectiveAccountId =
+    accountId || defaultAccountIdForPaymentMode(mode, accounts);
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +95,7 @@ export default function PaymentsPage() {
       paymentDate,
       amountInr: Math.round(amt * 100) / 100,
       mode,
+      accountId: effectiveAccountId,
       note: note.trim(),
     });
 
@@ -205,7 +215,13 @@ export default function PaymentsPage() {
               </label>
               <select
                 value={mode}
-                onChange={(e) => setMode(e.target.value as PaymentMode)}
+                onChange={(e) => {
+                  const nextMode = e.target.value as PaymentMode;
+                  setMode(nextMode);
+                  setAccountId(
+                    defaultAccountIdForPaymentMode(nextMode, accounts)
+                  );
+                }}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 {PAYMENT_MODES.map((m) => (
@@ -213,6 +229,25 @@ export default function PaymentsPage() {
                     {m}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Deposit Account
+              </label>
+              <select
+                value={effectiveAccountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                {accounts
+                  .filter((a) => a.isActive || a.id === effectiveAccountId)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.type})
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -362,6 +397,7 @@ export default function PaymentsPage() {
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Invoice #</th>
                   <th className="px-4 py-3">Mode</th>
+                  <th className="px-4 py-3">Account</th>
                   <th className="px-4 py-3">Note</th>
                   <th className="px-4 py-3 text-right">Amount</th>
                   <th className="px-4 py-3 text-right">Action</th>
@@ -389,6 +425,32 @@ export default function PaymentsPage() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-700">
                         {p.mode}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                        {canManageAccounts ? (
+                          <select
+                            value={p.accountId}
+                            onChange={async (e) => {
+                              const res = await updatePaymentAccount(
+                                p.id,
+                                e.target.value
+                              );
+                              if (!res.ok) setFormError(res.error);
+                            }}
+                            className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                          >
+                            {accounts
+                              .filter((a) => a.isActive || a.id === p.accountId)
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                          </select>
+                        ) : (
+                          accounts.find((a) => a.id === p.accountId)?.name ??
+                          "Cash in Hand"
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600">
                         {p.note || "—"}
