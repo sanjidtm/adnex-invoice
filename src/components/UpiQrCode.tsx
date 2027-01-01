@@ -53,7 +53,7 @@ export function UpiQrCode({
         <div
           className="h-24 w-24 overflow-hidden rounded bg-white p-1 border border-slate-200 [&>svg]:h-full [&>svg]:w-full"
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
-          aria-label={`Demo UPI QR code for ${invoiceNumber}`}
+          aria-label={`UPI QR code for ${invoiceNumber}`}
         />
       ) : (
         <div className="flex h-24 w-24 items-center justify-center rounded border border-slate-200 bg-white text-[10px] text-slate-400">
@@ -61,10 +61,9 @@ export function UpiQrCode({
         </div>
       )}
       <p className="mt-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
-        Scan to Pay (Demo UPI)
+        Scan to Pay (UPI)
       </p>
       <p className="font-mono text-[10px] text-slate-600">{cleanUpi}</p>
-      <p className="text-[9px] text-slate-400">Demo UPI ID • No real payment</p>
     </div>
   );
 }

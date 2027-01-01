@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Lock, LogIn } from "lucide-react";
+import { AlertCircle, LogIn } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 
 export default function LoginPage() {
@@ -12,6 +12,19 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/auth/setup", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((json: { needsSetup?: boolean }) => {
+        if (json.needsSetup) {
+          router.replace("/setup");
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,15 +55,18 @@ export default function LoginPage() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-10">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-bold text-xl shadow-sm">
-            A
+          <div className="mx-auto inline-block rounded-xl bg-white p-3 shadow-xs border border-slate-200">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/adnex-solvix-logo.png"
+              alt="ADNEX SOLVIX"
+              className="h-12 w-auto object-contain"
+            />
           </div>
-          <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
-            ADNEX <span className="text-blue-600">Invoice</span>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+            ADNEX SOLVIX <span className="text-emerald-600">Invoice</span>
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Sign in to continue
-          </p>
+          <p className="mt-1 text-sm text-slate-600">Sign in to continue</p>
         </div>
 
         <form
@@ -80,8 +96,8 @@ export default function LoginPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="owner@adnex-demo.local"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              placeholder="name@company.com"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
           </div>
 
@@ -99,35 +115,19 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:bg-blue-400"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:bg-emerald-400"
           >
             <LogIn className="h-4 w-4" />
             <span>{submitting ? "Signing in..." : "Sign In"}</span>
           </button>
         </form>
-
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1.5">
-          <div className="flex items-center gap-1.5 font-bold">
-            <Lock className="h-3.5 w-3.5 text-amber-700" />
-            <span>Demo Logins (Change before any real use!)</span>
-          </div>
-          <p className="font-mono text-[11px]">
-            Owner: owner@adnex-demo.local / OwnerDemo#2027
-          </p>
-          <p className="font-mono text-[11px]">
-            Admin: admin@adnex-demo.local / AdminDemo#2027
-          </p>
-          <p className="font-mono text-[11px]">
-            Cashier: cashier@adnex-demo.local / CashierDemo#2027
-          </p>
-        </div>
       </div>
     </div>
   );

@@ -8,16 +8,7 @@ import React, {
   useState,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  SEED_BUSINESS_PROFILE,
-  SEED_CREDIT_NOTES,
-  SEED_CUSTOMERS,
-  SEED_INVOICES,
-  SEED_ITEMS,
-  SEED_PAYMENTS,
-  SEED_QUOTES,
-  SEED_RECURRING_TEMPLATES,
-} from "@/data/demo-data";
+import { DEFAULT_BUSINESS_PROFILE } from "@/data/demo-data";
 import {
   AppSettings,
   BusinessProfile,
@@ -92,14 +83,14 @@ interface DemoStoreContextValue {
 }
 
 const DEFAULT_COUNTERS: Record<DocCounterType, NumberingCounter> = {
-  invoice: { docType: "invoice", prefix: "INV-", nextNumber: 2605 },
-  quote: { docType: "quote", prefix: "QT-", nextNumber: 2604 },
-  credit_note: { docType: "credit_note", prefix: "CN-", nextNumber: 2602 },
+  invoice: { docType: "invoice", prefix: "INV-", nextNumber: 1001 },
+  quote: { docType: "quote", prefix: "QT-", nextNumber: 1001 },
+  credit_note: { docType: "credit_note", prefix: "CN-", nextNumber: 1001 },
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
   defaultDueDays: 15,
-  defaultTaxType: "regular",
+  defaultTaxType: "no_gst",
 };
 
 const DemoStoreContext = createContext<DemoStoreContextValue | undefined>(
@@ -112,19 +103,17 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(
-    SEED_BUSINESS_PROFILE
+    DEFAULT_BUSINESS_PROFILE
   );
-  const [customers, setCustomers] = useState<Customer[]>(SEED_CUSTOMERS);
-  const [items, setItems] = useState<ItemService[]>(SEED_ITEMS);
-  const [invoices, setInvoices] = useState<Invoice[]>(SEED_INVOICES);
-  const [quotes, setQuotes] = useState<Quote[]>(SEED_QUOTES);
-  const [creditNotes, setCreditNotes] = useState<CreditNote[]>(
-    SEED_CREDIT_NOTES
-  );
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [items, setItems] = useState<ItemService[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [creditNotes, setCreditNotes] = useState<CreditNote[]>([]);
   const [recurringTemplates, setRecurringTemplates] = useState<
     RecurringTemplate[]
-  >(SEED_RECURRING_TEMPLATES);
-  const [payments, setPayments] = useState<Payment[]>(SEED_PAYMENTS);
+  >([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [counters, setCounters] =
     useState<Record<DocCounterType, NumberingCounter>>(DEFAULT_COUNTERS);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -151,8 +140,12 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/state", { cache: "no-store" });
       if (res.status === 401) {
         setCurrentUser(null);
-        if (pathname !== "/login") {
-          router.replace("/login");
+        if (pathname !== "/login" && pathname !== "/setup") {
+          const setupRes = await fetch("/api/auth/setup", {
+            cache: "no-store",
+          });
+          const setupJson = (await setupRes.json()) as { needsSetup?: boolean };
+          router.replace(setupJson.needsSetup ? "/setup" : "/login");
         }
         return;
       }
@@ -170,7 +163,7 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
   }, [applyState, pathname, router]);
 
   useEffect(() => {
-    if (pathname === "/login") {
+    if (pathname === "/login" || pathname === "/setup") {
       setIsLoaded(true);
       return;
     }

@@ -46,6 +46,13 @@ export interface ComputedInvoiceTotals {
   amountInWords: string;
 }
 
+export function isPlaceholderGstin(gstin: string | undefined | null): boolean {
+  const clean = (gstin ?? "").trim().toUpperCase();
+  if (!clean) return true;
+  if (clean.includes("DEMO") || clean.includes("UPDATE IN SETTINGS")) return true;
+  return clean.length !== 15;
+}
+
 export function toPaise(rupees: number): number {
   if (!Number.isFinite(rupees)) return 0;
   return Math.round((rupees + Number.EPSILON) * 100);

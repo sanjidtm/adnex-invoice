@@ -12,4 +12,5 @@ Build one milestone per Antigravity prompt. Verify each push on GitHub before st
 Optional later phases (not in the 6, each needs separate approval):
 - [x] **Phase 7A — Electron Windows desktop wrapper:** Desktop window via `npm.cmd run desktop` bound to `127.0.0.1` (prefers port `3200`, auto-fallbacks if busy), AppData SQLite database, `Documents\ADNEX Invoice Backups`, single-instance lock, external browser links, and native Print/PDF.
 - [x] **Phase 7B — Windows NSIS installer:** Standalone Next.js + Electron x64 per-user NSIS installer (`dist/ADNEX-Invoice-Setup-1.0.0.exe` via `npm.cmd run dist`), Desktop/Start Menu shortcuts, data-safe uninstall/reinstall, and A4 PDF print verification.
+- [x] **Real Version Conversion (v1.1.0):** ADNEX SOLVIX logo & A/S mark icons, real business defaults (`ADNEX SOLVIX`, Malappuram, Kerala), empty DB with First-Run Owner Setup, No-GST default while GSTIN placeholder is active, `adnex-invoice-real.db` preserving old demo DB, and `dist/ADNEX-Invoice-Setup-1.1.0.exe`.
 - [ ] **Later phases:** Code signing, auto-update, thermal printing, customer portal, official WhatsApp API, e-invoice integration, hosted deployment.

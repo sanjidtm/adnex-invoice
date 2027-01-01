@@ -133,7 +133,7 @@ export default function DashboardPage() {
       )})`,
       subtext:
         overdueSummaries.length === 0
-          ? "No overdue demo bills"
+          ? "No overdue invoices"
           : "Past due date with balance > 0",
       icon: AlertTriangle,
       accent: "bg-rose-50 text-rose-600",
@@ -145,14 +145,9 @@ export default function DashboardPage() {
       {/* Page Header */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              {t(language, "dash_title")}
-            </h1>
-            <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-              Demo Data
-            </span>
-          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {t(language, "dash_title")}
+          </h1>
           <p className="mt-1 text-sm text-slate-600">
             Overview for{" "}
             <span className="font-medium text-slate-800">
@@ -165,7 +160,7 @@ export default function DashboardPage() {
 
         <Link
           href="/invoices/new"
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
         >
           <FilePlus2 className="h-4 w-4" />
           <span>{t(language, "dash_new_invoice")}</span>
@@ -226,6 +221,38 @@ export default function DashboardPage() {
             </Link>
           </div>
 
+          {invoiceSummaries.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <FileText className="mx-auto h-8 w-8 text-slate-300" />
+              <p className="mt-2 text-sm font-medium text-slate-700">
+                No invoices yet
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Start by adding your first customer and item/service, then
+                create your first invoice.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Link
+                  href="/customers"
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Add Customer
+                </Link>
+                <Link
+                  href="/items"
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Add Item / Service
+                </Link>
+                <Link
+                  href="/invoices/new"
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  New Invoice
+                </Link>
+              </div>
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -285,6 +312,7 @@ export default function DashboardPage() {
               </tbody>
             </table>
           </div>
+          )}
         </section>
 
         {/* Quick Actions */}
@@ -355,12 +383,11 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-xs text-blue-900">
-            <p className="font-semibold">Milestone 4 Scope</p>
-            <p className="mt-1 leading-relaxed text-blue-800">
-              All data is persisted locally in SQLite (data/adnex-invoice.db)
-              with unique document numbering, Reports, CSV/Excel exports, and
-              GSTR-1 / GSTR-3B helpers.
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-4 text-xs text-emerald-900">
+            <p className="font-semibold">ADNEX SOLVIX Invoice</p>
+            <p className="mt-1 leading-relaxed text-emerald-800">
+              All records are stored locally in SQLite. Remember to download
+              regular backups from Backup &amp; Restore.
             </p>
           </div>
         </section>

@@ -23,7 +23,7 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     dash_amount_received: "Amount Received",
     dash_amount_due: "Amount Due",
     dash_overdue: "Overdue",
-    dash_recent_invoices: "Recent Invoices (Demo Data)",
+    dash_recent_invoices: "Recent Invoices",
     dash_quick_actions: "Quick Actions",
     dash_new_invoice: "New Invoice",
     // Page titles

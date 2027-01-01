@@ -68,7 +68,7 @@ export default function CustomersPage() {
       email: email.trim() || undefined,
     });
 
-    setAddedMessage(`Added "${businessName.trim()}" to demo session.`);
+    setAddedMessage(`Added "${businessName.trim()}".`);
     setName("");
     setBusinessName("");
     setState("Kerala");
@@ -87,12 +87,11 @@ export default function CustomersPage() {
               Customers
             </h1>
             <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-              {customers.length} Demo
+              {customers.length}
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Search fictional demo customers or add a new customer for this
-            preview session.
+            Search customers or add a new customer.
           </p>
         </div>
 
@@ -126,7 +125,7 @@ export default function CustomersPage() {
           className="rounded-xl border border-blue-200 bg-white p-5 sm:p-6 shadow-xs"
         >
           <h2 className="text-base font-semibold text-slate-900">
-            New Demo Customer
+            New Customer
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Saved locally in SQLite (data/adnex-invoice.db).

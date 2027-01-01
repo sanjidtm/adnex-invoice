@@ -16,6 +16,7 @@ import {
   formatDisplayDate,
   formatInrFromPaise,
   formatSignedInrFromPaise,
+  isPlaceholderGstin,
 } from "@/lib/gst";
 
 export default function QuoteA4PreviewPage() {
@@ -155,17 +156,30 @@ export default function QuoteA4PreviewPage() {
           <div className="space-y-6">
             <header className="flex flex-col gap-4 border-b-2 border-slate-900 pb-5 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h1 className="text-xl font-bold text-slate-900">
+                <div className="mb-1.5 inline-block rounded bg-white">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/adnex-solvix-logo.png"
+                    alt="ADNEX SOLVIX"
+                    className="h-10 w-auto object-contain"
+                  />
+                </div>
+                <h1 className="text-lg font-bold text-slate-900">
                   {businessProfile.businessName}
                 </h1>
                 <p className="mt-0.5 max-w-sm whitespace-pre-line text-xs text-slate-600">
                   {businessProfile.address}
                 </p>
                 <p className="mt-1 text-xs text-slate-700">
-                  State: {businessProfile.state} • GSTIN (Demo):{" "}
-                  <span className="font-mono">
-                    {businessProfile.gstin || "—"}
-                  </span>
+                  State: {businessProfile.state}
+                  {!isPlaceholderGstin(businessProfile.gstin) && (
+                    <>
+                      {" "}• GSTIN:{" "}
+                      <span className="font-mono">
+                        {businessProfile.gstin}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
               <div className="sm:text-right">

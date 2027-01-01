@@ -307,7 +307,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               }}
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             >
-              <option value="">Select a demo customer...</option>
+              <option value="">Select a customer...</option>
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.businessName} ({c.name}) — {c.state}
@@ -432,7 +432,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               {t(language, "form_line_items")}
             </h2>
             <p className="text-xs text-slate-500">
-              Pick a demo item/service or enter details manually
+              Pick a catalog item/service or enter details manually
             </p>
           </div>
           <button

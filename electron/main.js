@@ -95,6 +95,18 @@ function stopLocalServer() {
 }
 
 function getLoadingDataUrl() {
+  let logoImgTag = `<div class="logo">A</div>`;
+  try {
+    const logoPath = app.isPackaged
+      ? path.join(process.resourcesPath, "standalone", "public", "adnex-solvix-logo.png")
+      : path.join(__dirname, "..", "public", "adnex-solvix-logo.png");
+    if (fs.existsSync(logoPath)) {
+      const b64 = fs.readFileSync(logoPath).toString("base64");
+      logoImgTag = `<div class="logo-wrap"><img src="data:image/png;base64,${b64}" alt="ADNEX SOLVIX" /></div>`;
+    }
+  } catch {
+    // fallback to A badge
+  }
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -103,15 +115,17 @@ function getLoadingDataUrl() {
 <style>
   body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#f8fafc; color:#0f172a; display:flex; align-items:center; justify-content:center; height:100vh; }
   .card { text-align:center; padding:32px; }
-  .logo { width:56px; height:56px; border-radius:14px; background:linear-gradient(135deg,#2563eb,#4338ca); color:#fff; font-weight:700; font-size:26px; display:inline-flex; align-items:center; justify-content:center; margin-bottom:16px; }
-  h1 { margin:0; font-size:20px; font-weight:700; }
+  .logo-wrap { display:inline-block; background:#fff; padding:14px 20px; border-radius:14px; border:1px solid #e2e8f0; margin-bottom:16px; }
+  .logo-wrap img { height:48px; width:auto; display:block; }
+  .logo { width:56px; height:56px; border-radius:14px; background:linear-gradient(135deg,#16a34a,#15803d); color:#fff; font-weight:700; font-size:26px; display:inline-flex; align-items:center; justify-content:center; margin-bottom:16px; }
+  h1 { margin:0; font-size:18px; font-weight:700; }
   p { margin:8px 0 0; font-size:13px; color:#64748b; }
 </style>
 </head>
 <body>
   <div class="card">
-    <div class="logo">A</div>
-    <h1>ADNEX Invoice</h1>
+    ${logoImgTag}
+    <h1>ADNEX SOLVIX Invoice</h1>
     <p>Starting local server…</p>
   </div>
 </body>
@@ -156,7 +170,7 @@ function getErrorDataUrl(message, logPath) {
 async function createDesktopWindow() {
   const userDataDir = app.getPath("userData");
   fs.mkdirSync(userDataDir, { recursive: true });
-  const dbPath = path.join(userDataDir, "adnex-invoice.db");
+  const dbPath = path.join(userDataDir, "adnex-invoice-real.db");
   const backupsDir = path.join(app.getPath("documents"), "ADNEX Invoice Backups");
   const logPath = path.join(userDataDir, "server.log");
   const logStream = fs.createWriteStream(logPath, { flags: "w" });

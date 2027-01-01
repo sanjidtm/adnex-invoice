@@ -2,20 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  getSeedCreditNotes,
-  getSeedInvoices,
-  getSeedPayments,
-  getSeedQuotes,
-  getSeedRecurringTemplates,
-  SEED_BUSINESS_PROFILE,
-  SEED_CUSTOMERS,
-  SEED_ITEMS,
-} from "@/data/demo-data";
+import { DEFAULT_BUSINESS_PROFILE } from "@/data/demo-data";
 import {
   advanceDateByFrequency,
   computeInvoiceFinancials,
   getTodayIso,
+  isPlaceholderGstin,
   toPaise,
 } from "@/lib/gst";
 import {
@@ -64,7 +56,7 @@ export interface PersistedState {
 
 const DB_PATH = process.env.ADNEX_DB_PATH
   ? path.resolve(process.env.ADNEX_DB_PATH)
-  : path.join(process.cwd(), "data", "adnex-invoice.db");
+  : path.join(process.cwd(), "data", "adnex-invoice-real.db");
 const DB_DIR = path.dirname(DB_PATH);
 const BACKUPS_DIR = process.env.ADNEX_BACKUPS_DIR
   ? path.resolve(process.env.ADNEX_BACKUPS_DIR)
@@ -126,6 +118,8 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       address TEXT NOT NULL,
       state TEXT NOT NULL,
       gstin TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
       bank_name TEXT NOT NULL,
       account_name TEXT NOT NULL,
       account_number TEXT NOT NULL,
@@ -318,315 +312,64 @@ function initSchemaAndSeed(db: DatabaseSync): void {
     );
   `);
 
+  try {
+    db.exec("ALTER TABLE business_profile ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+  } catch {
+    // column already exists
+  }
+  try {
+    db.exec("ALTER TABLE business_profile ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+  } catch {
+    // column already exists
+  }
+
   withTransaction(db, () => {
     const row = db
       .prepare("SELECT COUNT(*) AS count FROM business_profile")
       .get() as { count: number };
 
-    if (row.count > 0) {
-      return;
-    }
-
-    db.prepare(
-      `INSERT INTO business_profile (
-        id, business_name, address, state, gstin, bank_name, account_name,
-        account_number, ifsc_code, branch, upi_id, invoice_terms
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      SEED_BUSINESS_PROFILE.businessName,
-      SEED_BUSINESS_PROFILE.address,
-      SEED_BUSINESS_PROFILE.state,
-      SEED_BUSINESS_PROFILE.gstin,
-      SEED_BUSINESS_PROFILE.bankName,
-      SEED_BUSINESS_PROFILE.accountName,
-      SEED_BUSINESS_PROFILE.accountNumber,
-      SEED_BUSINESS_PROFILE.ifscCode,
-      SEED_BUSINESS_PROFILE.branch,
-      SEED_BUSINESS_PROFILE.upiId,
-      SEED_BUSINESS_PROFILE.invoiceTerms
-    );
-
-    const insertCounter = db.prepare(
-      "INSERT INTO numbering_counters (doc_type, prefix, next_number) VALUES (?, ?, ?)"
-    );
-    insertCounter.run("invoice", "INV-", 2606);
-    insertCounter.run("quote", "QT-", 2604);
-    insertCounter.run("credit_note", "CN-", 2602);
-
-    const insertCustomer = db.prepare(
-      `INSERT INTO customers (id, name, business_name, state, gstin, phone, email, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    SEED_CUSTOMERS.forEach((c, idx) => {
-      insertCustomer.run(
-        c.id,
-        c.name,
-        c.businessName,
-        c.state,
-        c.gstin,
-        c.phone,
-        c.email ?? null,
-        `2026-12-01T00:00:${String(idx).padStart(2, "0")}.000Z`
-      );
-    });
-
-    const insertItem = db.prepare(
-      `INSERT INTO items (id, name, hsn_sac, unit, rate_inr, gst_slab, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-    SEED_ITEMS.forEach((it, idx) => {
-      insertItem.run(
-        it.id,
-        it.name,
-        it.hsnSac,
-        it.unit,
-        it.rateInr,
-        it.gstSlab,
-        `2026-12-01T00:01:${String(idx).padStart(2, "0")}.000Z`
-      );
-    });
-
-    const insertInv = db.prepare(
-      `INSERT INTO invoices (
-        id, invoice_number, customer_id, invoice_date, due_date, tax_type,
-        notes, terms, status, source_quote_id, source_recurring_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertInvLine = db.prepare(
-      `INSERT INTO invoice_lines (
-        id, invoice_id, sort_order, item_id, description, hsn_sac,
-        quantity, unit, rate_inr, discount_inr, gst_slab
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    for (const inv of getSeedInvoices()) {
-      insertInv.run(
-        inv.id,
-        inv.invoiceNumber,
-        inv.customerId,
-        inv.invoiceDate,
-        inv.dueDate,
-        inv.taxType,
-        inv.notes,
-        inv.terms,
-        inv.status,
-        inv.sourceQuoteId ?? null,
-        inv.sourceRecurringId ?? null,
-        inv.createdAt
-      );
-      inv.lines.forEach((l, idx) => {
-        insertInvLine.run(
-          l.id,
-          inv.id,
-          idx,
-          l.itemId ?? null,
-          l.description,
-          l.hsnSac,
-          l.quantity,
-          l.unit,
-          l.rateInr,
-          l.discountInr,
-          l.gstSlab
-        );
-      });
-    }
-
-    const insertQuote = db.prepare(
-      `INSERT INTO quotes (
-        id, quote_number, customer_id, quote_date, valid_till, tax_type,
-        notes, terms, status, converted_invoice_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertQuoteLine = db.prepare(
-      `INSERT INTO quote_lines (
-        id, quote_id, sort_order, item_id, description, hsn_sac,
-        quantity, unit, rate_inr, discount_inr, gst_slab
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    for (const q of getSeedQuotes()) {
-      insertQuote.run(
-        q.id,
-        q.quoteNumber,
-        q.customerId,
-        q.quoteDate,
-        q.validTill,
-        q.taxType,
-        q.notes,
-        q.terms,
-        q.status,
-        q.convertedInvoiceId ?? null,
-        q.createdAt
-      );
-      q.lines.forEach((l, idx) => {
-        insertQuoteLine.run(
-          l.id,
-          q.id,
-          idx,
-          l.itemId ?? null,
-          l.description,
-          l.hsnSac,
-          l.quantity,
-          l.unit,
-          l.rateInr,
-          l.discountInr,
-          l.gstSlab
-        );
-      });
-    }
-
-    const insertCn = db.prepare(
-      `INSERT INTO credit_notes (
-        id, credit_note_number, invoice_id, credit_date, reason, tax_type,
-        notes, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertCnLine = db.prepare(
-      `INSERT INTO credit_note_lines (
-        id, credit_note_id, sort_order, item_id, description, hsn_sac,
-        quantity, unit, rate_inr, discount_inr, gst_slab
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    for (const cn of getSeedCreditNotes()) {
-      insertCn.run(
-        cn.id,
-        cn.creditNoteNumber,
-        cn.invoiceId,
-        cn.creditDate,
-        cn.reason,
-        cn.taxType,
-        cn.notes,
-        cn.status,
-        cn.createdAt
-      );
-      cn.lines.forEach((l, idx) => {
-        insertCnLine.run(
-          l.id,
-          cn.id,
-          idx,
-          l.itemId ?? null,
-          l.description,
-          l.hsnSac,
-          l.quantity,
-          l.unit,
-          l.rateInr,
-          l.discountInr,
-          l.gstSlab
-        );
-      });
-    }
-
-    const insertRec = db.prepare(
-      `INSERT INTO recurring_templates (
-        id, name, customer_id, frequency, next_invoice_date, tax_type,
-        notes, terms, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertRecLine = db.prepare(
-      `INSERT INTO recurring_lines (
-        id, template_id, sort_order, item_id, description, hsn_sac,
-        quantity, unit, rate_inr, discount_inr, gst_slab
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    for (const tpl of getSeedRecurringTemplates()) {
-      insertRec.run(
-        tpl.id,
-        tpl.name,
-        tpl.customerId,
-        tpl.frequency,
-        tpl.nextInvoiceDate,
-        tpl.taxType,
-        tpl.notes,
-        tpl.terms,
-        tpl.status,
-        tpl.createdAt
-      );
-      tpl.lines.forEach((l, idx) => {
-        insertRecLine.run(
-          l.id,
-          tpl.id,
-          idx,
-          l.itemId ?? null,
-          l.description,
-          l.hsnSac,
-          l.quantity,
-          l.unit,
-          l.rateInr,
-          l.discountInr,
-          l.gstSlab
-        );
-      });
-    }
-
-    const insertPay = db.prepare(
-      `INSERT INTO payments (id, invoice_id, payment_date, amount_inr, mode, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-    for (const p of getSeedPayments()) {
-      insertPay.run(
-        p.id,
-        p.invoiceId,
-        p.paymentDate,
-        p.amountInr,
-        p.mode,
-        p.note,
-        p.createdAt
+    if (row.count === 0) {
+      db.prepare(
+        `INSERT INTO business_profile (
+          id, business_name, address, state, gstin, phone, email,
+          bank_name, account_name, account_number, ifsc_code, branch, upi_id, invoice_terms
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        DEFAULT_BUSINESS_PROFILE.businessName,
+        DEFAULT_BUSINESS_PROFILE.address,
+        DEFAULT_BUSINESS_PROFILE.state,
+        DEFAULT_BUSINESS_PROFILE.gstin,
+        DEFAULT_BUSINESS_PROFILE.phone,
+        DEFAULT_BUSINESS_PROFILE.email,
+        DEFAULT_BUSINESS_PROFILE.bankName,
+        DEFAULT_BUSINESS_PROFILE.accountName,
+        DEFAULT_BUSINESS_PROFILE.accountNumber,
+        DEFAULT_BUSINESS_PROFILE.ifscCode,
+        DEFAULT_BUSINESS_PROFILE.branch,
+        DEFAULT_BUSINESS_PROFILE.upiId,
+        DEFAULT_BUSINESS_PROFILE.invoiceTerms
       );
     }
-  });
 
-  // Milestone 5 migrations: seed app_settings and demo users independently if empty
-  withTransaction(db, () => {
+    const counterCount = db
+      .prepare("SELECT COUNT(*) AS count FROM numbering_counters")
+      .get() as { count: number };
+    if (counterCount.count === 0) {
+      const insertCounter = db.prepare(
+        "INSERT INTO numbering_counters (doc_type, prefix, next_number) VALUES (?, ?, ?)"
+      );
+      insertCounter.run("invoice", "INV-", 1001);
+      insertCounter.run("quote", "QT-", 1001);
+      insertCounter.run("credit_note", "CN-", 1001);
+    }
+
     const settingsCount = db
       .prepare("SELECT COUNT(*) AS count FROM app_settings")
       .get() as { count: number };
     if (settingsCount.count === 0) {
       db.prepare(
-        "INSERT INTO app_settings (id, default_due_days, default_tax_type) VALUES (1, 15, 'regular')"
+        "INSERT INTO app_settings (id, default_due_days, default_tax_type) VALUES (1, 15, 'no_gst')"
       ).run();
-    }
-
-    const userCount = db
-      .prepare("SELECT COUNT(*) AS count FROM users")
-      .get() as { count: number };
-    if (userCount.count === 0) {
-      const insertUser = db.prepare(
-        `INSERT INTO users (id, name, email, role, password_hash, password_salt, is_active, language, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 'en', ?)`
-      );
-      const demoUsers: Array<{
-        id: string;
-        name: string;
-        email: string;
-        role: UserRole;
-        password: string;
-      }> = [
-        {
-          id: "user-owner",
-          name: "Demo Owner",
-          email: "owner@adnex-demo.local",
-          role: "Owner",
-          password: "OwnerDemo#2027",
-        },
-        {
-          id: "user-admin",
-          name: "Demo Admin",
-          email: "admin@adnex-demo.local",
-          role: "Admin",
-          password: "AdminDemo#2027",
-        },
-        {
-          id: "user-cashier",
-          name: "Demo Cashier",
-          email: "cashier@adnex-demo.local",
-          role: "Cashier",
-          password: "CashierDemo#2027",
-        },
-      ];
-      const now = new Date().toISOString();
-      for (const u of demoUsers) {
-        const salt = crypto.randomBytes(16).toString("hex");
-        const hash = hashPassword(u.password, salt);
-        insertUser.run(u.id, u.name, u.email, u.role, hash, salt, now);
-      }
     }
   });
 }
@@ -670,6 +413,8 @@ export function getFullState(): PersistedState {
     address: String(bpRow.address),
     state: String(bpRow.state),
     gstin: String(bpRow.gstin),
+    phone: String(bpRow.phone ?? ""),
+    email: String(bpRow.email ?? ""),
     bankName: String(bpRow.bank_name),
     accountName: String(bpRow.account_name),
     accountNumber: String(bpRow.account_number),
@@ -880,25 +625,40 @@ function advanceCounterIfMatched(
 
 export function dbUpdateBusinessProfile(profile: BusinessProfile): void {
   const db = getDb();
-  db.prepare(
-    `UPDATE business_profile SET
-      business_name = ?, address = ?, state = ?, gstin = ?,
-      bank_name = ?, account_name = ?, account_number = ?, ifsc_code = ?,
-      branch = ?, upi_id = ?, invoice_terms = ?
-     WHERE id = 1`
-  ).run(
-    profile.businessName,
-    profile.address,
-    profile.state,
-    profile.gstin,
-    profile.bankName,
-    profile.accountName,
-    profile.accountNumber,
-    profile.ifscCode,
-    profile.branch,
-    profile.upiId,
-    profile.invoiceTerms
-  );
+  withTransaction(db, () => {
+    db.prepare(
+      `UPDATE business_profile SET
+        business_name = ?, address = ?, state = ?, gstin = ?, phone = ?, email = ?,
+        bank_name = ?, account_name = ?, account_number = ?, ifsc_code = ?,
+        branch = ?, upi_id = ?, invoice_terms = ?
+       WHERE id = 1`
+    ).run(
+      profile.businessName,
+      profile.address,
+      profile.state,
+      profile.gstin,
+      profile.phone ?? "",
+      profile.email ?? "",
+      profile.bankName,
+      profile.accountName,
+      profile.accountNumber,
+      profile.ifscCode,
+      profile.branch,
+      profile.upiId,
+      profile.invoiceTerms
+    );
+
+    if (!isPlaceholderGstin(profile.gstin)) {
+      const s = db
+        .prepare("SELECT default_tax_type FROM app_settings WHERE id = 1")
+        .get() as { default_tax_type: string } | undefined;
+      if (s && s.default_tax_type === "no_gst") {
+        db.prepare(
+          "UPDATE app_settings SET default_tax_type = 'regular' WHERE id = 1"
+        ).run();
+      }
+    }
+  });
 }
 
 export function dbAddCustomer(customer: Omit<Customer, "id">): Customer {
@@ -2135,90 +1895,98 @@ export function dbValidateAndRestoreBackup(
   }
 }
 
-export function dbResetDemoData(actor: UserAccount): {
-  safetyBackupFilename: string;
-} {
-  const safety = dbCreateBackupFile("safety-before-reset");
+export function dbNeedsSetup(): boolean {
   const db = getDb();
+  const row = db
+    .prepare("SELECT COUNT(*) AS count FROM users")
+    .get() as { count: number };
+  return row.count === 0;
+}
 
-  withTransaction(db, () => {
-    db.exec(`
-      DELETE FROM payments;
-      DELETE FROM credit_note_lines;
-      DELETE FROM credit_notes;
-      DELETE FROM quote_lines;
-      DELETE FROM quotes;
-      DELETE FROM recurring_lines;
-      DELETE FROM recurring_templates;
-      DELETE FROM invoice_lines;
-      DELETE FROM invoices;
-      DELETE FROM items;
-      DELETE FROM customers;
-      DELETE FROM numbering_counters;
-      DELETE FROM business_profile;
-      DELETE FROM app_settings;
-      DELETE FROM activity_log;
-      DELETE FROM users WHERE id NOT IN ('user-owner', 'user-admin', 'user-cashier');
-    `);
-  });
-
-  // Re-seed core data & ensure demo users exist
-  initSchemaAndSeed(db);
-
-  // Reset demo users' passwords & active status to defaults
-  withTransaction(db, () => {
-    const defaults: Array<{
-      id: string;
-      name: string;
-      email: string;
-      role: UserRole;
-      password: string;
-    }> = [
-      {
-        id: "user-owner",
-        name: "Demo Owner",
-        email: "owner@adnex-demo.local",
-        role: "Owner",
-        password: "OwnerDemo#2027",
-      },
-      {
-        id: "user-admin",
-        name: "Demo Admin",
-        email: "admin@adnex-demo.local",
-        role: "Admin",
-        password: "AdminDemo#2027",
-      },
-      {
-        id: "user-cashier",
-        name: "Demo Cashier",
-        email: "cashier@adnex-demo.local",
-        role: "Cashier",
-        password: "CashierDemo#2027",
-      },
-    ];
-    const now = new Date().toISOString();
-    for (const u of defaults) {
-      const salt = crypto.randomBytes(16).toString("hex");
-      const hash = hashPassword(u.password, salt);
-      db.prepare(
-        `INSERT INTO users (id, name, email, role, password_hash, password_salt, is_active, language, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 'en', ?)
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           email = excluded.email,
-           role = excluded.role,
-           password_hash = excluded.password_hash,
-           password_salt = excluded.password_salt,
-           is_active = 1,
-           language = 'en'`
-      ).run(u.id, u.name, u.email, u.role, hash, salt, now);
+export function dbCompleteFirstRunSetup(params: {
+  ownerName: string;
+  ownerEmail: string;
+  ownerPassword: string;
+  businessProfile: BusinessProfile;
+}): UserAccount {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const existing = db
+      .prepare("SELECT COUNT(*) AS count FROM users")
+      .get() as { count: number };
+    if (existing.count > 0) {
+      throw new Error("Initial setup has already been completed.");
     }
-    dbLogActivity(
-      actor,
-      "demo_reset",
-      `Reset demo data (safety backup: ${safety.filename})`
-    );
-  });
 
-  return { safetyBackupFilename: safety.filename };
+    const name = params.ownerName.trim();
+    const email = params.ownerEmail.trim().toLowerCase();
+    const password = params.ownerPassword;
+    if (!name) throw new Error("Owner name is required.");
+    if (!email || !email.includes("@")) {
+      throw new Error("A valid email address is required.");
+    }
+    if (!password || password.length < 6) {
+      throw new Error("Password must be at least 6 characters.");
+    }
+    if (!params.businessProfile.businessName.trim()) {
+      throw new Error("Business name is required.");
+    }
+    if (!params.businessProfile.address.trim()) {
+      throw new Error("Business address is required.");
+    }
+
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = hashPassword(password, salt);
+    const now = new Date().toISOString();
+    const owner: UserAccount = {
+      id: `user-owner-${Date.now()}`,
+      name,
+      email,
+      role: "Owner",
+      isActive: true,
+      language: "en",
+      createdAt: now,
+    };
+
+    db.prepare(
+      `INSERT INTO users (id, name, email, role, password_hash, password_salt, is_active, language, created_at)
+       VALUES (?, ?, ?, 'Owner', ?, ?, 1, 'en', ?)`
+    ).run(owner.id, owner.name, owner.email, hash, salt, now);
+
+    db.prepare(
+      `UPDATE business_profile SET
+        business_name = ?, address = ?, state = ?, gstin = ?, phone = ?, email = ?,
+        bank_name = ?, account_name = ?, account_number = ?, ifsc_code = ?,
+        branch = ?, upi_id = ?, invoice_terms = ?
+       WHERE id = 1`
+    ).run(
+      params.businessProfile.businessName.trim(),
+      params.businessProfile.address.trim(),
+      params.businessProfile.state.trim() || "Kerala",
+      params.businessProfile.gstin.trim(),
+      (params.businessProfile.phone ?? "").trim(),
+      (params.businessProfile.email ?? "").trim(),
+      params.businessProfile.bankName.trim(),
+      params.businessProfile.accountName.trim(),
+      params.businessProfile.accountNumber.trim(),
+      params.businessProfile.ifscCode.trim().toUpperCase(),
+      params.businessProfile.branch.trim(),
+      params.businessProfile.upiId.trim(),
+      params.businessProfile.invoiceTerms.trim()
+    );
+
+    if (!isPlaceholderGstin(params.businessProfile.gstin)) {
+      db.prepare(
+        "UPDATE app_settings SET default_tax_type = 'regular' WHERE id = 1"
+      ).run();
+    }
+
+    dbLogActivity(
+      owner,
+      "setup_completed",
+      `Completed first-run setup for ${params.businessProfile.businessName.trim()}`
+    );
+
+    return owner;
+  });
 }

@@ -26,6 +26,7 @@ import {
   formatInrFromPaise,
   formatSignedInrFromPaise,
   getTodayIso,
+  isPlaceholderGstin,
 } from "@/lib/gst";
 import { UpiQrCode } from "@/components/UpiQrCode";
 import { DerivedInvoiceStatus, PaymentMode } from "@/types/invoice";
@@ -267,7 +268,7 @@ export default function InvoiceA4PreviewPage() {
         {/* Share Panel */}
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-5">
           <h2 className="text-sm font-semibold text-slate-900">
-            Share Invoice Reminder (Demo — No Auto-Send)
+            Share Invoice Reminder
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Shares current balance due:{" "}
@@ -500,27 +501,44 @@ export default function InvoiceA4PreviewPage() {
           <div className="space-y-6">
             {/* Header: Business Info & Invoice Title */}
             <header className="flex flex-col gap-4 border-b-2 border-slate-900 pb-5 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex items-start gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-bold text-lg print:bg-blue-700">
-                  A
+              <div className="space-y-1.5">
+                <div className="inline-block rounded bg-white">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/adnex-solvix-logo.png"
+                    alt="ADNEX SOLVIX"
+                    className="h-11 w-auto object-contain"
+                  />
                 </div>
                 <div>
-                  <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                  <h1 className="text-lg font-bold tracking-tight text-slate-900">
                     {businessProfile.businessName}
                   </h1>
                   <p className="mt-0.5 max-w-sm whitespace-pre-line text-xs leading-relaxed text-slate-600">
                     {businessProfile.address}
                   </p>
-                  <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-700">
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-700">
                     <span>
                       <strong>State:</strong> {businessProfile.state}
                     </span>
-                    <span>
-                      <strong>GSTIN (Demo):</strong>{" "}
-                      <span className="font-mono">
-                        {businessProfile.gstin || "—"}
+                    {!isPlaceholderGstin(businessProfile.gstin) && (
+                      <span>
+                        <strong>GSTIN:</strong>{" "}
+                        <span className="font-mono">
+                          {businessProfile.gstin}
+                        </span>
                       </span>
-                    </span>
+                    )}
+                    {businessProfile.phone && (
+                      <span>
+                        <strong>Phone:</strong> {businessProfile.phone}
+                      </span>
+                    )}
+                    {businessProfile.email && (
+                      <span>
+                        <strong>Email:</strong> {businessProfile.email}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -813,49 +831,58 @@ export default function InvoiceA4PreviewPage() {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-12 items-start">
               <div className="space-y-2 text-xs sm:col-span-5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Bank Details (Demo)
+                  Bank Details
                 </p>
-                <dl className="space-y-0.5 text-slate-700">
-                  <div>
-                    <dt className="inline text-slate-500">Bank: </dt>
-                    <dd className="inline font-medium">
-                      {businessProfile.bankName}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="inline text-slate-500">A/C Name: </dt>
-                    <dd className="inline font-medium">
-                      {businessProfile.accountName}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="inline text-slate-500">A/C No: </dt>
-                    <dd className="inline font-mono">
-                      {businessProfile.accountNumber}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="inline text-slate-500">IFSC: </dt>
-                    <dd className="inline font-mono">
-                      {businessProfile.ifscCode}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="inline text-slate-500">Branch: </dt>
-                    <dd className="inline">{businessProfile.branch}</dd>
-                  </div>
-                </dl>
+                {businessProfile.bankName || businessProfile.accountNumber ? (
+                  <dl className="space-y-0.5 text-slate-700">
+                    {businessProfile.bankName && (
+                      <div>
+                        <dt className="inline text-slate-500">Bank: </dt>
+                        <dd className="inline font-medium">
+                          {businessProfile.bankName}
+                        </dd>
+                      </div>
+                    )}
+                    {businessProfile.accountName && (
+                      <div>
+                        <dt className="inline text-slate-500">A/C Name: </dt>
+                        <dd className="inline font-medium">
+                          {businessProfile.accountName}
+                        </dd>
+                      </div>
+                    )}
+                    {businessProfile.accountNumber && (
+                      <div>
+                        <dt className="inline text-slate-500">A/C No: </dt>
+                        <dd className="inline font-mono">
+                          {businessProfile.accountNumber}
+                        </dd>
+                      </div>
+                    )}
+                    {businessProfile.ifscCode && (
+                      <div>
+                        <dt className="inline text-slate-500">IFSC: </dt>
+                        <dd className="inline font-mono">
+                          {businessProfile.ifscCode}
+                        </dd>
+                      </div>
+                    )}
+                    {businessProfile.branch && (
+                      <div>
+                        <dt className="inline text-slate-500">Branch: </dt>
+                        <dd className="inline">{businessProfile.branch}</dd>
+                      </div>
+                    )}
+                  </dl>
+                ) : (
+                  <p className="text-slate-400">
+                    Bank details not configured yet.
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-3 flex justify-start sm:justify-center">
-                {balanceDuePaise > 0 ? (
-                  <UpiQrCode
-                    upiId={businessProfile.upiId}
-                    payeeName={businessProfile.businessName}
-                    amountRupees={qrAmountRupees}
-                    invoiceNumber={invoice.invoiceNumber}
-                  />
-                ) : (
+                {balanceDuePaise <= 0 ? (
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-center">
                     <p className="text-xs font-bold text-emerald-700">
                       PAID IN FULL
@@ -863,6 +890,17 @@ export default function InvoiceA4PreviewPage() {
                     <p className="mt-0.5 text-[10px] text-emerald-600">
                       No balance due
                     </p>
+                  </div>
+                ) : businessProfile.upiId.trim() ? (
+                  <UpiQrCode
+                    upiId={businessProfile.upiId}
+                    payeeName={businessProfile.businessName}
+                    amountRupees={qrAmountRupees}
+                    invoiceNumber={invoice.invoiceNumber}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center text-[10px] text-slate-400">
+                    UPI ID not configured
                   </div>
                 )}
               </div>

@@ -19,11 +19,11 @@ import {
   DatabaseBackup,
   Menu,
   X,
-  Info,
   LogOut,
   Languages,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { isPlaceholderGstin } from "@/lib/gst";
 import { t } from "@/lib/i18n";
 import { UserRole } from "@/types/invoice";
 
@@ -77,32 +77,14 @@ const ACTIVE_NAV: NavItem[] = [
 
 function AdnexLogo() {
   return (
-    <div className="flex items-center gap-3">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-700 shadow-sm">
-        <svg
-          viewBox="0 0 24 24"
-          className="h-5 w-5 text-white"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M5 19L12 4L19 19" />
-          <path d="M8.5 13.5H15.5" />
-        </svg>
-      </div>
-      <div className="min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="text-base font-bold tracking-tight text-slate-900">
-            ADNEX
-          </span>
-          <span className="text-base font-medium text-blue-600">Invoice</span>
-        </div>
-        <p className="text-[11px] font-medium text-slate-500">
-          Client Demo Ready
-        </p>
+    <div className="flex items-center gap-2.5 min-w-0">
+      <div className="rounded-md bg-white px-1.5 py-1 shrink-0">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/adnex-solvix-logo.png"
+          alt="ADNEX SOLVIX"
+          className="h-7 w-auto object-contain"
+        />
       </div>
     </div>
   );
@@ -111,10 +93,16 @@ function AdnexLogo() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { isLoaded, businessProfile, currentUser, language, setLanguage, logout } =
-    useDemoStore();
+  const {
+    isLoaded,
+    businessProfile,
+    currentUser,
+    language,
+    setLanguage,
+    logout,
+  } = useDemoStore();
 
-  if (pathname === "/login") {
+  if (pathname === "/login" || pathname === "/setup") {
     return <>{children}</>;
   }
 
@@ -122,8 +110,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
-          <p className="text-sm font-medium">Loading ADNEX Invoice…</p>
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-emerald-600 border-t-transparent" />
+          <p className="text-sm font-medium">Loading ADNEX SOLVIX Invoice…</p>
         </div>
       </div>
     );
@@ -134,9 +122,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       !item.roles || (currentUser && item.roles.includes(currentUser.role))
   );
 
+  const hasRealGstin = !isPlaceholderGstin(businessProfile.gstin);
+
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200">
-      <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+      <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
         <Link
           href="/"
           onClick={() => setMobileOpen(false)}
@@ -173,13 +163,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={() => setMobileOpen(false)}
                   className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                     isActive
-                      ? "bg-blue-50 text-blue-700"
+                      ? "bg-emerald-50 text-emerald-700"
                       : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
                   }`}
                 >
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      isActive ? "text-blue-600" : "text-slate-400"
+                      isActive ? "text-emerald-600" : "text-slate-400"
                     }`}
                   />
                   <span className="truncate">{t(language, item.labelKey)}</span>
@@ -193,13 +183,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="border-t border-slate-200 p-4 pb-12">
         <div className="rounded-lg bg-slate-50 p-3 border border-slate-200/80">
           <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Active Demo Business
+            Active Business
           </p>
           <p className="mt-1 truncate text-sm font-semibold text-slate-800">
-            {businessProfile.businessName || "ADNEX Demo Studio"}
+            {businessProfile.businessName || "ADNEX SOLVIX"}
           </p>
           <p className="truncate text-xs text-slate-500">
-            {businessProfile.state} • Demo GSTIN
+            {businessProfile.state} •{" "}
+            {hasRealGstin ? businessProfile.gstin : "Unregistered / No GST"}
           </p>
         </div>
       </div>
@@ -231,7 +222,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen min-w-0 flex-1 flex-col overflow-x-hidden lg:pl-64 print:pl-0 print:overflow-visible">
         {/* Top Bar (User, Role, Language Toggle, Logout) */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8 print:hidden">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -248,7 +239,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="font-semibold text-slate-900">
                   {currentUser.name}
                 </span>
-                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-700 border border-blue-200">
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700 border border-emerald-200">
                   {currentUser.role}
                 </span>
               </div>
@@ -257,7 +248,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-2.5">
             {currentUser && (
-              <span className="lg:hidden rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 border border-blue-200">
+              <span className="lg:hidden rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200">
                 {currentUser.role}
               </span>
             )}
@@ -268,7 +259,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               title="Toggle English / Malayalam labels"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
-              <Languages className="h-3.5 w-3.5 text-blue-600" />
+              <Languages className="h-3.5 w-3.5 text-emerald-600" />
               <span>{language === "ml" ? "മലയാളം" : "EN"}</span>
             </button>
 
@@ -284,19 +275,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
-
-        {/* Demo Banner */}
-        <div
-          role="status"
-          className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-900 sm:px-6 lg:px-8 print:hidden"
-        >
-          <div className="mx-auto flex max-w-6xl items-center gap-2 text-xs font-medium">
-            <Info className="h-4 w-4 shrink-0 text-amber-600" />
-            <span>
-              ADNEX Invoice — Demo data saved locally in SQLite.
-            </span>
-          </div>
-        </div>
 
         {/* Page Body */}
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 print:p-0">

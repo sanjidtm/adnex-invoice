@@ -5,6 +5,8 @@ export interface BusinessProfile {
   address: string;
   state: string;
   gstin: string;
+  phone: string;
+  email: string;
   bankName: string;
   accountName: string;
   accountNumber: string;
