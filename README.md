@@ -2,7 +2,22 @@
 
 Original GST invoice generator by ADNEX for small businesses, agencies, and consultants in India who send proper A4 invoices and get paid by bank transfer or UPI.
 
-> Status: planned, Milestone 1 not started. Fictional demo data only until a client pilot is approved.
+> Status: **Milestone 1 complete** (Foundation preview — fictional demo data only, in-memory state, no database or invoice math yet). Awaiting preview verdict before Milestone 2.
+
+## Run locally (Windows)
+
+```powershell
+cd C:\Projects\adnex-invoice
+npm.cmd install
+npm.cmd run dev
+```
+
+Open **http://localhost:3200** in your browser.
+
+Other useful checks:
+- `npm.cmd run typecheck` — TypeScript check
+- `npm.cmd run lint` — ESLint check
+- `npm.cmd run build` — Production build
 
 ## What it will do
 
