@@ -137,3 +137,30 @@ export interface Payment {
   note: string;
   createdAt: string;
 }
+
+export type UserRole = "Owner" | "Admin" | "Cashier";
+
+export interface UserAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  isActive: boolean;
+  language: "en" | "ml";
+  createdAt: string;
+}
+
+export interface AppSettings {
+  defaultDueDays: number;
+  defaultTaxType: InvoiceTaxType;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  userId: string | null;
+  userName: string;
+  userRole: string;
+  action: string;
+  detail: string;
+  createdAt: string;
+}

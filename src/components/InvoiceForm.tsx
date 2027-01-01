@@ -13,6 +13,7 @@ import {
   Send,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { t } from "@/lib/i18n";
 import { GST_SLABS, ITEM_UNITS } from "@/data/demo-data";
 import {
   calculateInvoiceTotals,
@@ -61,6 +62,8 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
   const router = useRouter();
   const {
     isLoaded,
+    language,
+    appSettings,
     businessProfile,
     customers,
     items,
@@ -87,10 +90,10 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
     initialInvoice?.invoiceDate ?? today
   );
   const [dueDate, setDueDate] = useState<string>(
-    initialInvoice?.dueDate ?? addDaysIso(today, 15)
+    initialInvoice?.dueDate ?? addDaysIso(today, appSettings.defaultDueDays)
   );
   const [taxType, setTaxType] = useState<InvoiceTaxType>(
-    initialInvoice?.taxType ?? "regular"
+    initialInvoice?.taxType ?? appSettings.defaultTaxType
   );
   const [lines, setLines] = useState<InvoiceLineItem[]>(
     initialInvoice?.lines && initialInvoice.lines.length > 0
@@ -270,7 +273,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
             {mode === "edit"
               ? `Edit Invoice ${initialInvoice?.invoiceNumber ?? ""}`
-              : "New GST Invoice"}
+              : t(language, "form_new_invoice")}
           </h1>
         </div>
       </div>
@@ -293,7 +296,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               htmlFor="inv-customer"
               className="block text-sm font-medium text-slate-700"
             >
-              Customer <span className="text-rose-500">*</span>
+              {t(language, "form_customer")} <span className="text-rose-500">*</span>
             </label>
             <select
               id="inv-customer"
@@ -344,7 +347,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               htmlFor="inv-number"
               className="block text-sm font-medium text-slate-700"
             >
-              Invoice Number <span className="text-rose-500">*</span>
+              {t(language, "form_invoice_number")} <span className="text-rose-500">*</span>
             </label>
             <input
               id="inv-number"
@@ -426,7 +429,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Line Items
+              {t(language, "form_line_items")}
             </h2>
             <p className="text-xs text-slate-500">
               Pick a demo item/service or enter details manually
@@ -438,7 +441,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Add Line</span>
+            <span>{t(language, "form_add_line")}</span>
           </button>
         </div>
 
@@ -695,7 +698,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="text-base font-semibold text-slate-900">
-              Invoice Summary
+              {t(language, "form_summary")}
             </h2>
             {totals.reconciles && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -783,7 +786,9 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
             </div>
 
             <div className="flex items-baseline justify-between border-t border-slate-200 pt-3">
-              <dt className="text-base font-bold text-slate-900">Grand Total</dt>
+              <dt className="text-base font-bold text-slate-900">
+                {t(language, "form_grand_total")}
+              </dt>
               <dd className="text-xl font-bold text-blue-700">
                 {formatInrFromPaise(totals.grandTotalPaise, {
                   showDecimals: true,
@@ -804,7 +809,9 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Save className="h-4 w-4" />
-              <span>{mode === "edit" ? "Save as Draft" : "Save Draft"}</span>
+              <span>
+                {mode === "edit" ? "Save as Draft" : t(language, "form_save_draft")}
+              </span>
             </button>
             <button
               type="button"
@@ -812,7 +819,7 @@ export function InvoiceForm({ mode, initialInvoice }: InvoiceFormProps) {
               className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
             >
               <Send className="h-4 w-4" />
-              <span>Save &amp; Mark Sent</span>
+              <span>{t(language, "form_save_sent")}</span>
             </button>
           </div>
         </section>

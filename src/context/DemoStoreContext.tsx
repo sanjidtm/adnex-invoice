@@ -1,6 +1,13 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
   SEED_BUSINESS_PROFILE,
   SEED_CREDIT_NOTES,
@@ -12,6 +19,7 @@ import {
   SEED_RECURRING_TEMPLATES,
 } from "@/data/demo-data";
 import {
+  AppSettings,
   BusinessProfile,
   CreditNote,
   Customer,
@@ -20,8 +28,10 @@ import {
   Payment,
   Quote,
   RecurringTemplate,
+  UserAccount,
 } from "@/types/invoice";
 import type { DocCounterType, NumberingCounter, PersistedState } from "@/lib/db";
+import type { LanguageCode } from "@/lib/i18n";
 
 type MutateResult<T = void> =
   | { ok: true; data: T }
@@ -29,6 +39,8 @@ type MutateResult<T = void> =
 
 interface DemoStoreContextValue {
   isLoaded: boolean;
+  currentUser: UserAccount | null;
+  language: LanguageCode;
   businessProfile: BusinessProfile;
   customers: Customer[];
   items: ItemService[];
@@ -38,6 +50,10 @@ interface DemoStoreContextValue {
   recurringTemplates: RecurringTemplate[];
   payments: Payment[];
   counters: Record<DocCounterType, NumberingCounter>;
+  appSettings: AppSettings;
+  refreshState: () => Promise<void>;
+  setLanguage: (lang: LanguageCode) => Promise<void>;
+  logout: () => Promise<void>;
   updateBusinessProfile: (profile: BusinessProfile) => Promise<MutateResult>;
   addCustomer: (customer: Omit<Customer, "id">) => Promise<MutateResult<Customer>>;
   addItem: (item: Omit<ItemService, "id">) => Promise<MutateResult<ItemService>>;
@@ -81,12 +97,20 @@ const DEFAULT_COUNTERS: Record<DocCounterType, NumberingCounter> = {
   credit_note: { docType: "credit_note", prefix: "CN-", nextNumber: 2602 },
 };
 
+const DEFAULT_SETTINGS: AppSettings = {
+  defaultDueDays: 15,
+  defaultTaxType: "regular",
+};
+
 const DemoStoreContext = createContext<DemoStoreContextValue | undefined>(
   undefined
 );
 
 export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
   const [isLoaded, setIsLoaded] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(
     SEED_BUSINESS_PROFILE
   );
@@ -103,40 +127,70 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
   const [payments, setPayments] = useState<Payment[]>(SEED_PAYMENTS);
   const [counters, setCounters] =
     useState<Record<DocCounterType, NumberingCounter>>(DEFAULT_COUNTERS);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
-  const applyState = useCallback((state: PersistedState) => {
-    setBusinessProfile(state.businessProfile);
-    setCustomers(state.customers);
-    setItems(state.items);
-    setInvoices(state.invoices);
-    setQuotes(state.quotes);
-    setCreditNotes(state.creditNotes);
-    setRecurringTemplates(state.recurringTemplates);
-    setPayments(state.payments);
-    if (state.counters) {
-      setCounters(state.counters);
+  const applyState = useCallback(
+    (state: PersistedState & { currentUser?: UserAccount }) => {
+      setBusinessProfile(state.businessProfile);
+      setCustomers(state.customers);
+      setItems(state.items);
+      setInvoices(state.invoices);
+      setQuotes(state.quotes);
+      setCreditNotes(state.creditNotes);
+      setRecurringTemplates(state.recurringTemplates);
+      setPayments(state.payments);
+      if (state.counters) setCounters(state.counters);
+      if (state.appSettings) setAppSettings(state.appSettings);
+      if (state.currentUser) setCurrentUser(state.currentUser);
+    },
+    []
+  );
+
+  const refreshState = useCallback(async () => {
+    try {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (res.status === 401) {
+        setCurrentUser(null);
+        if (pathname !== "/login") {
+          router.replace("/login");
+        }
+        return;
+      }
+      const data = (await res.json()) as PersistedState & {
+        currentUser?: UserAccount;
+      };
+      if (data && data.businessProfile) {
+        applyState(data);
+      }
+    } catch {
+      // ignore network error
+    } finally {
+      setIsLoaded(true);
     }
-  }, []);
+  }, [applyState, pathname, router]);
 
   useEffect(() => {
-    let active = true;
-    fetch("/api/state", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data: PersistedState) => {
-        if (active && data && data.businessProfile) {
-          applyState(data);
-        }
-      })
-      .catch(() => {
-        // fallback already seeded
-      })
-      .finally(() => {
-        if (active) setIsLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [applyState]);
+    if (pathname === "/login") {
+      setIsLoaded(true);
+      return;
+    }
+    refreshState();
+  }, [pathname, refreshState]);
+
+  const setLanguage = useCallback(async (lang: LanguageCode) => {
+    setCurrentUser((prev) => (prev ? { ...prev, language: lang } : prev));
+    await fetch("/api/auth/language", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: lang }),
+    });
+  }, []);
+
+  const logout = useCallback(async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setCurrentUser(null);
+    router.replace("/login");
+  }, [router]);
 
   const mutate = useCallback(
     async <T = void>(
@@ -149,6 +203,11 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action, payload }),
         });
+        if (res.status === 401) {
+          setCurrentUser(null);
+          router.replace("/login");
+          return { ok: false, error: "Session expired. Please log in." };
+        }
         const json = (await res.json()) as {
           ok: boolean;
           data?: T;
@@ -172,7 +231,7 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
-    [applyState]
+    [applyState, router]
   );
 
   const getNextInvoiceNumber = (): string => {
@@ -190,10 +249,14 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
     return `${c.prefix}${c.nextNumber}`;
   };
 
+  const language: LanguageCode = currentUser?.language ?? "en";
+
   return (
     <DemoStoreContext.Provider
       value={{
         isLoaded,
+        currentUser,
+        language,
         businessProfile,
         customers,
         items,
@@ -203,6 +266,10 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         recurringTemplates,
         payments,
         counters,
+        appSettings,
+        refreshState,
+        setLanguage,
+        logout,
         updateBusinessProfile: (profile) =>
           mutate("updateBusinessProfile", profile),
         addCustomer: (customer) => mutate<Customer>("addCustomer", customer),

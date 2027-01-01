@@ -36,6 +36,7 @@ function getMonthBounds(ym: string): { from: string; to: string } {
 
 export default function ReportsPage() {
   const {
+    currentUser,
     businessProfile,
     customers,
     invoices,
@@ -617,6 +618,21 @@ export default function ReportsPage() {
     ];
     downloadCsv(`adnex-gstr3b-helper-${gstrMonth}.csv`, headers, rows);
   };
+
+  if (currentUser && currentUser.role === "Cashier") {
+    return (
+      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-rose-900">
+        <div className="flex items-center gap-2 font-semibold">
+          <AlertTriangle className="h-5 w-5 text-rose-600" />
+          <span>Access Restricted</span>
+        </div>
+        <p className="mt-1 text-sm">
+          Reports, CSV/Excel exports, and GSTR helpers are only available to
+          Owner and Admin roles.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

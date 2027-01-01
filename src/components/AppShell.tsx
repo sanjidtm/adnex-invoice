@@ -15,40 +15,64 @@ import {
   Wallet,
   BarChart3,
   Settings,
+  UserCog,
+  DatabaseBackup,
   Menu,
   X,
   Info,
-  Lock,
+  LogOut,
+  Languages,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { t } from "@/lib/i18n";
+import { UserRole } from "@/types/invoice";
 
 interface NavItem {
-  label: string;
+  labelKey: string;
   href: string;
   icon: React.ComponentType<{ className?: string }>;
-}
-
-interface FutureNavItem {
-  label: string;
-  milestone: string;
-  icon: React.ComponentType<{ className?: string }>;
+  roles?: UserRole[];
 }
 
 const ACTIVE_NAV: NavItem[] = [
-  { label: "Dashboard", href: "/", icon: LayoutDashboard },
-  { label: "Invoices", href: "/invoices", icon: FileText },
-  { label: "Quotes", href: "/quotes", icon: FileSpreadsheet },
-  { label: "Credit Notes", href: "/credit-notes", icon: FileMinus2 },
-  { label: "Recurring", href: "/recurring", icon: Repeat },
-  { label: "Payments / Dues", href: "/payments", icon: Wallet },
-  { label: "Reports", href: "/reports", icon: BarChart3 },
-  { label: "Business Profile", href: "/business-profile", icon: Building2 },
-  { label: "Customers", href: "/customers", icon: Users },
-  { label: "Items / Services", href: "/items", icon: Package },
-];
-
-const FUTURE_NAV: FutureNavItem[] = [
-  { label: "Settings", milestone: "Milestone 5", icon: Settings },
+  { labelKey: "nav_dashboard", href: "/", icon: LayoutDashboard },
+  { labelKey: "nav_invoices", href: "/invoices", icon: FileText },
+  { labelKey: "nav_quotes", href: "/quotes", icon: FileSpreadsheet },
+  { labelKey: "nav_credit_notes", href: "/credit-notes", icon: FileMinus2 },
+  { labelKey: "nav_recurring", href: "/recurring", icon: Repeat },
+  { labelKey: "nav_payments", href: "/payments", icon: Wallet },
+  {
+    labelKey: "nav_reports",
+    href: "/reports",
+    icon: BarChart3,
+    roles: ["Owner", "Admin"],
+  },
+  {
+    labelKey: "nav_business_profile",
+    href: "/business-profile",
+    icon: Building2,
+    roles: ["Owner", "Admin"],
+  },
+  { labelKey: "nav_customers", href: "/customers", icon: Users },
+  { labelKey: "nav_items", href: "/items", icon: Package },
+  {
+    labelKey: "nav_settings",
+    href: "/settings",
+    icon: Settings,
+    roles: ["Owner", "Admin"],
+  },
+  {
+    labelKey: "nav_users",
+    href: "/users",
+    icon: UserCog,
+    roles: ["Owner"],
+  },
+  {
+    labelKey: "nav_backup",
+    href: "/backup",
+    icon: DatabaseBackup,
+    roles: ["Owner", "Admin"],
+  },
 ];
 
 function AdnexLogo() {
@@ -77,7 +101,7 @@ function AdnexLogo() {
           <span className="text-base font-medium text-blue-600">Invoice</span>
         </div>
         <p className="text-[11px] font-medium text-slate-500">
-          Milestone 4 Preview
+          Milestone 5 Preview
         </p>
       </div>
     </div>
@@ -87,7 +111,17 @@ function AdnexLogo() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { businessProfile } = useDemoStore();
+  const { businessProfile, currentUser, language, setLanguage, logout } =
+    useDemoStore();
+
+  if (pathname === "/login") {
+    return <>{children}</>;
+  }
+
+  const visibleNav = ACTIVE_NAV.filter(
+    (item) =>
+      !item.roles || (currentUser && item.roles.includes(currentUser.role))
+  );
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200">
@@ -110,73 +144,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <nav
-        className="flex-1 space-y-6 overflow-y-auto px-3 py-5"
+        className="flex-1 overflow-y-auto px-3 py-4"
         aria-label="Main Navigation"
       >
-        <div>
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Workspace
-          </p>
-          <ul className="space-y-1">
-            {ACTIVE_NAV.map((item) => {
-              const Icon = item.icon;
-              const isActive =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname.startsWith(item.href);
+        <ul className="space-y-1">
+          {visibleNav.map((item) => {
+            const Icon = item.icon;
+            const isActive =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(item.href);
 
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                      isActive
-                        ? "bg-blue-50 text-blue-700"
-                        : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? "bg-blue-50 text-blue-700"
+                      : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive ? "text-blue-600" : "text-slate-400"
                     }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${
-                        isActive ? "text-blue-600" : "text-slate-400"
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-
-        <div>
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Coming Later
-          </p>
-          <ul className="space-y-1">
-            {FUTURE_NAV.map((item) => {
-              const Icon = item.icon;
-              return (
-                <li key={item.label}>
-                  <div
-                    aria-disabled="true"
-                    title={`${item.label} — coming in ${item.milestone}`}
-                    className="flex cursor-not-allowed items-center justify-between rounded-lg px-3 py-2 text-sm text-slate-400 select-none"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Icon className="h-4 w-4 shrink-0 text-slate-300" />
-                      <span>{item.label}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                      <Lock className="h-2.5 w-2.5" />
-                      {item.milestone.replace("Milestone ", "M")}
-                    </span>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+                  />
+                  <span className="truncate">{t(language, item.labelKey)}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
       </nav>
 
       <div className="border-t border-slate-200 p-4">
@@ -218,30 +218,71 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Column */}
       <div className="flex min-h-screen flex-1 flex-col lg:pl-64 print:pl-0">
-        {/* Mobile Header */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 lg:hidden print:hidden">
-          <Link href="/" className="focus:outline-none">
-            <AdnexLogo />
-          </Link>
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
-            aria-label="Open navigation menu"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+        {/* Top Bar (User, Role, Language Toggle, Logout) */}
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8 print:hidden">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 lg:hidden"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="lg:hidden">
+              <AdnexLogo />
+            </div>
+            {currentUser && (
+              <div className="hidden lg:flex items-center gap-2 text-xs text-slate-600">
+                <span className="font-semibold text-slate-900">
+                  {currentUser.name}
+                </span>
+                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-700 border border-blue-200">
+                  {currentUser.role}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {currentUser && (
+              <span className="lg:hidden rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 border border-blue-200">
+                {currentUser.role}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setLanguage(language === "en" ? "ml" : "en")}
+              title="Toggle English / Malayalam labels"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Languages className="h-3.5 w-3.5 text-blue-600" />
+              <span>{language === "ml" ? "മലയാളം" : "EN"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {t(language, "sign_out")}
+              </span>
+            </button>
+          </div>
         </header>
 
         {/* Demo Banner */}
         <div
           role="status"
-          className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-amber-900 sm:px-6 lg:px-8 print:hidden"
+          className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-900 sm:px-6 lg:px-8 print:hidden"
         >
-          <div className="mx-auto flex max-w-6xl items-center gap-2.5 text-xs sm:text-sm font-medium">
+          <div className="mx-auto flex max-w-6xl items-center gap-2 text-xs font-medium">
             <Info className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              Milestone 4 preview — demo data saved locally in SQLite
+              Milestone 5 preview — demo data saved locally in SQLite
               (data/adnex-invoice.db).
             </span>
           </div>

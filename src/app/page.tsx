@@ -15,6 +15,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
+import { t } from "@/lib/i18n";
 import {
   computeInvoiceFinancials,
   formatDisplayDate,
@@ -32,6 +33,7 @@ const STATUS_BADGE_CLASSES: Record<DerivedInvoiceStatus, string> = {
 
 export default function DashboardPage() {
   const {
+    language,
     businessProfile,
     customers,
     items,
@@ -94,28 +96,28 @@ export default function DashboardPage() {
 
   const summaryCards = [
     {
-      label: "Total Invoiced (Sent+)",
+      label: t(language, "dash_total_invoiced"),
       value: formatInrFromPaise(totalInvoicedPaise, { showDecimals: false }),
       subtext: `${activeSummaries.length} sent/active (drafts excluded)`,
       icon: IndianRupee,
       accent: "bg-blue-50 text-blue-600",
     },
     {
-      label: "Credit Notes Issued",
+      label: t(language, "dash_credits_issued"),
       value: formatInrFromPaise(totalCreditsPaise, { showDecimals: false }),
       subtext: `${creditNotes.filter((c) => c.status === "Issued").length} issued CN`,
       icon: FileMinus2,
       accent: "bg-indigo-50 text-indigo-600",
     },
     {
-      label: "Amount Received",
+      label: t(language, "dash_amount_received"),
       value: formatInrFromPaise(totalReceivedPaise, { showDecimals: false }),
       subtext: `${payments.length} payment${payments.length === 1 ? "" : "s"} recorded`,
       icon: CheckCircle2,
       accent: "bg-emerald-50 text-emerald-600",
     },
     {
-      label: "Amount Due",
+      label: t(language, "dash_amount_due"),
       value: formatInrFromPaise(totalDuePaise, { showDecimals: false }),
       subtext: reconciles
         ? "Invoiced − Credits − Received"
@@ -124,7 +126,7 @@ export default function DashboardPage() {
       accent: "bg-amber-50 text-amber-600",
     },
     {
-      label: "Overdue",
+      label: t(language, "dash_overdue"),
       value: `${overdueSummaries.length} (${formatInrFromPaise(
         overdueAmountPaise,
         { showDecimals: false }
@@ -145,7 +147,7 @@ export default function DashboardPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Dashboard
+              {t(language, "dash_title")}
             </h1>
             <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-medium text-slate-700">
               Demo Data
@@ -166,7 +168,7 @@ export default function DashboardPage() {
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700"
         >
           <FilePlus2 className="h-4 w-4" />
-          <span>New Invoice</span>
+          <span>{t(language, "dash_new_invoice")}</span>
         </Link>
       </div>
 
@@ -209,7 +211,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Recent Invoices (Demo Data)
+                {t(language, "dash_recent_invoices")}
               </h2>
               <p className="text-xs text-slate-500">
                 Live derived status &amp; balance due — click any row for A4
@@ -289,7 +291,7 @@ export default function DashboardPage() {
         <section className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <h2 className="text-base font-semibold text-slate-900">
-              Quick Actions
+              {t(language, "dash_quick_actions")}
             </h2>
             <p className="mt-1 text-xs text-slate-500">
               Documents, payments, and dues workflows

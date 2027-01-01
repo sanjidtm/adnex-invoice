@@ -20,12 +20,14 @@ import { CreditNoteStatus } from "@/types/invoice";
 
 export default function CreditNotesPage() {
   const {
+    currentUser,
     businessProfile,
     customers,
     invoices,
     creditNotes,
     issueCreditNote,
   } = useDemoStore();
+  const isCashier = currentUser?.role === "Cashier";
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | CreditNoteStatus>(
     "All"
@@ -78,13 +80,15 @@ export default function CreditNotesPage() {
           </p>
         </div>
 
-        <Link
-          href="/credit-notes/new"
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700"
-        >
-          <FilePlus2 className="h-4 w-4" />
-          <span>New Credit Note</span>
-        </Link>
+        {!isCashier && (
+          <Link
+            href="/credit-notes/new"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700"
+          >
+            <FilePlus2 className="h-4 w-4" />
+            <span>New Credit Note</span>
+          </Link>
+        )}
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -193,7 +197,7 @@ export default function CreditNotesPage() {
                           <Eye className="h-3.5 w-3.5" />
                           <span>A4</span>
                         </Link>
-                        {cn.status === "Draft" && (
+                        {cn.status === "Draft" && !isCashier && (
                           <>
                             <Link
                               href={`/credit-notes/${cn.id}/edit`}

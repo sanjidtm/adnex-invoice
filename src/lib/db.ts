@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +19,8 @@ import {
   toPaise,
 } from "@/lib/gst";
 import {
+  ActivityLogEntry,
+  AppSettings,
   BusinessProfile,
   CreditNote,
   Customer,
@@ -34,6 +37,8 @@ import {
   RecurringFrequency,
   RecurringStatus,
   RecurringTemplate,
+  UserAccount,
+  UserRole,
 } from "@/types/invoice";
 
 export type DocCounterType = "invoice" | "quote" | "credit_note";
@@ -54,10 +59,27 @@ export interface PersistedState {
   recurringTemplates: RecurringTemplate[];
   payments: Payment[];
   counters: Record<DocCounterType, NumberingCounter>;
+  appSettings: AppSettings;
 }
 
 const DB_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DB_DIR, "adnex-invoice.db");
+const BACKUPS_DIR = path.join(process.cwd(), "backups");
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function verifyPasswordHash(
+  password: string,
+  salt: string,
+  expectedHash: string
+): boolean {
+  const actual = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHash, "hex");
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
 
 declare global {
   var __adnexSqliteDb: DatabaseSync | undefined;
@@ -253,6 +275,41 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       amount_inr REAL NOT NULL,
       mode TEXT NOT NULL,
       note TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      role TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      language TEXT NOT NULL DEFAULT 'en',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      default_due_days INTEGER NOT NULL DEFAULT 15,
+      default_tax_type TEXT NOT NULL DEFAULT 'regular'
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_log (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      user_name TEXT NOT NULL,
+      user_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      detail TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
   `);
@@ -511,6 +568,63 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       );
     }
   });
+
+  // Milestone 5 migrations: seed app_settings and demo users independently if empty
+  withTransaction(db, () => {
+    const settingsCount = db
+      .prepare("SELECT COUNT(*) AS count FROM app_settings")
+      .get() as { count: number };
+    if (settingsCount.count === 0) {
+      db.prepare(
+        "INSERT INTO app_settings (id, default_due_days, default_tax_type) VALUES (1, 15, 'regular')"
+      ).run();
+    }
+
+    const userCount = db
+      .prepare("SELECT COUNT(*) AS count FROM users")
+      .get() as { count: number };
+    if (userCount.count === 0) {
+      const insertUser = db.prepare(
+        `INSERT INTO users (id, name, email, role, password_hash, password_salt, is_active, language, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'en', ?)`
+      );
+      const demoUsers: Array<{
+        id: string;
+        name: string;
+        email: string;
+        role: UserRole;
+        password: string;
+      }> = [
+        {
+          id: "user-owner",
+          name: "Demo Owner",
+          email: "owner@adnex-demo.local",
+          role: "Owner",
+          password: "OwnerDemo#2027",
+        },
+        {
+          id: "user-admin",
+          name: "Demo Admin",
+          email: "admin@adnex-demo.local",
+          role: "Admin",
+          password: "AdminDemo#2027",
+        },
+        {
+          id: "user-cashier",
+          name: "Demo Cashier",
+          email: "cashier@adnex-demo.local",
+          role: "Cashier",
+          password: "CashierDemo#2027",
+        },
+      ];
+      const now = new Date().toISOString();
+      for (const u of demoUsers) {
+        const salt = crypto.randomBytes(16).toString("hex");
+        const hash = hashPassword(u.password, salt);
+        insertUser.run(u.id, u.name, u.email, u.role, hash, salt, now);
+      }
+    }
+  });
 }
 
 function mapLineRow(r: Record<string, unknown>): InvoiceLineItem {
@@ -717,6 +831,16 @@ export function getFullState(): PersistedState {
     createdAt: String(p.created_at),
   }));
 
+  const settingsRow = db
+    .prepare("SELECT * FROM app_settings WHERE id = 1")
+    .get() as Record<string, unknown> | undefined;
+  const appSettings: AppSettings = settingsRow
+    ? {
+        defaultDueDays: Number(settingsRow.default_due_days),
+        defaultTaxType: String(settingsRow.default_tax_type) as InvoiceTaxType,
+      }
+    : { defaultDueDays: 15, defaultTaxType: "regular" };
+
   return {
     businessProfile,
     customers,
@@ -727,6 +851,7 @@ export function getFullState(): PersistedState {
     recurringTemplates,
     payments,
     counters,
+    appSettings,
   };
 }
 
@@ -1570,4 +1695,438 @@ export function dbAddPayment(
 export function dbDeletePayment(paymentId: string): void {
   const db = getDb();
   db.prepare("DELETE FROM payments WHERE id = ?").run(paymentId);
+}
+
+// ---------- Auth, Users, Settings, Activity Log, Backup & Restore ----------
+
+export function dbAuthenticateUser(
+  email: string,
+  password: string
+): UserAccount | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM users WHERE LOWER(email) = LOWER(?)")
+    .get(email.trim()) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  if (Number(row.is_active) !== 1) return null;
+  const ok = verifyPasswordHash(
+    password,
+    String(row.password_salt),
+    String(row.password_hash)
+  );
+  if (!ok) return null;
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    role: String(row.role) as UserRole,
+    isActive: Number(row.is_active) === 1,
+    language: String(row.language) === "ml" ? "ml" : "en",
+    createdAt: String(row.created_at),
+  };
+}
+
+export function dbCreateSession(userId: string): {
+  token: string;
+  expiresAt: string;
+} {
+  const db = getDb();
+  const token = crypto.randomBytes(32).toString("hex");
+  const now = new Date();
+  const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const expiresAt = expires.toISOString();
+  db.prepare(
+    "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)"
+  ).run(token, userId, expiresAt, now.toISOString());
+  return { token, expiresAt };
+}
+
+export function dbGetSessionUser(token: string): UserAccount | null {
+  if (!token) return null;
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT u.* FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token = ? AND s.expires_at > ? AND u.is_active = 1`
+    )
+    .get(token, new Date().toISOString()) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    role: String(row.role) as UserRole,
+    isActive: Number(row.is_active) === 1,
+    language: String(row.language) === "ml" ? "ml" : "en",
+    createdAt: String(row.created_at),
+  };
+}
+
+export function dbDeleteSession(token: string): void {
+  if (!token) return;
+  const db = getDb();
+  db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+}
+
+export function dbSetUserLanguage(userId: string, language: "en" | "ml"): void {
+  const db = getDb();
+  db.prepare("UPDATE users SET language = ? WHERE id = ?").run(
+    language,
+    userId
+  );
+}
+
+export function dbListUsers(): UserAccount[] {
+  const db = getDb();
+  return (
+    db
+      .prepare("SELECT * FROM users ORDER BY created_at ASC")
+      .all() as Array<Record<string, unknown>>
+  ).map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    role: String(row.role) as UserRole,
+    isActive: Number(row.is_active) === 1,
+    language: String(row.language) === "ml" ? "ml" : "en",
+    createdAt: String(row.created_at),
+  }));
+}
+
+export function dbAddUser(params: {
+  name: string;
+  email: string;
+  role: UserRole;
+  password: string;
+}): UserAccount {
+  const db = getDb();
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (!params.name.trim()) throw new Error("Name is required.");
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("A valid email is required.");
+  }
+  if (!params.password || params.password.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  const dup = db
+    .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)")
+    .get(cleanEmail);
+  if (dup) {
+    throw new Error(`A user with email "${cleanEmail}" already exists.`);
+  }
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = hashPassword(params.password, salt);
+  const created: UserAccount = {
+    id: `user-${Date.now()}`,
+    name: params.name.trim(),
+    email: cleanEmail,
+    role: params.role,
+    isActive: true,
+    language: "en",
+    createdAt: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO users (id, name, email, role, password_hash, password_salt, is_active, language, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, 'en', ?)`
+  ).run(
+    created.id,
+    created.name,
+    created.email,
+    created.role,
+    hash,
+    salt,
+    created.createdAt
+  );
+  return created;
+}
+
+export function dbSetUserActive(
+  targetUserId: string,
+  isActive: boolean,
+  actingUserId: string
+): void {
+  const db = getDb();
+  withTransaction(db, () => {
+    const target = db
+      .prepare("SELECT * FROM users WHERE id = ?")
+      .get(targetUserId) as Record<string, unknown> | undefined;
+    if (!target) throw new Error("User not found.");
+
+    if (!isActive) {
+      if (targetUserId === actingUserId) {
+        throw new Error("You cannot deactivate your own account.");
+      }
+      if (String(target.role) === "Owner") {
+        const activeOwners = db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM users WHERE role = 'Owner' AND is_active = 1"
+          )
+          .get() as { count: number };
+        if (activeOwners.count <= 1) {
+          throw new Error("Cannot deactivate the last active Owner.");
+        }
+      }
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetUserId);
+    }
+
+    db.prepare("UPDATE users SET is_active = ? WHERE id = ?").run(
+      isActive ? 1 : 0,
+      targetUserId
+    );
+  });
+}
+
+export function dbResetUserPassword(
+  targetUserId: string,
+  newPassword: string
+): void {
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error("New password must be at least 6 characters.");
+  }
+  const db = getDb();
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = hashPassword(newPassword, salt);
+  db.prepare(
+    "UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?"
+  ).run(hash, salt, targetUserId);
+}
+
+export function dbUpdateSettingsAndCounters(params: {
+  appSettings: AppSettings;
+  counters: Record<DocCounterType, { prefix: string; nextNumber: number }>;
+}): void {
+  const db = getDb();
+  withTransaction(db, () => {
+    const { appSettings, counters } = params;
+    if (
+      !Number.isFinite(appSettings.defaultDueDays) ||
+      appSettings.defaultDueDays < 0 ||
+      appSettings.defaultDueDays > 365
+    ) {
+      throw new Error("Default due days must be between 0 and 365.");
+    }
+
+    const checks: Array<{
+      docType: DocCounterType;
+      table: string;
+      col: string;
+      label: string;
+    }> = [
+      {
+        docType: "invoice",
+        table: "invoices",
+        col: "invoice_number",
+        label: "Invoice",
+      },
+      {
+        docType: "quote",
+        table: "quotes",
+        col: "quote_number",
+        label: "Quote",
+      },
+      {
+        docType: "credit_note",
+        table: "credit_notes",
+        col: "credit_note_number",
+        label: "Credit Note",
+      },
+    ];
+
+    for (const c of checks) {
+      const cfg = counters[c.docType];
+      if (!cfg.prefix.trim()) {
+        throw new Error(`${c.label} prefix is required.`);
+      }
+      if (!Number.isInteger(cfg.nextNumber) || cfg.nextNumber < 1) {
+        throw new Error(`${c.label} next number must be a positive integer.`);
+      }
+      const candidate = `${cfg.prefix.trim()}${cfg.nextNumber}`;
+      const exists = db
+        .prepare(`SELECT id FROM ${c.table} WHERE LOWER(${c.col}) = LOWER(?)`)
+        .get(candidate);
+      if (exists) {
+        throw new Error(
+          `${c.label} number "${candidate}" already exists. Choose a higher next number or different prefix.`
+        );
+      }
+    }
+
+    db.prepare(
+      "UPDATE app_settings SET default_due_days = ?, default_tax_type = ? WHERE id = 1"
+    ).run(Math.round(appSettings.defaultDueDays), appSettings.defaultTaxType);
+
+    const upd = db.prepare(
+      "UPDATE numbering_counters SET prefix = ?, next_number = ? WHERE doc_type = ?"
+    );
+    for (const c of checks) {
+      const cfg = counters[c.docType];
+      upd.run(cfg.prefix.trim(), cfg.nextNumber, c.docType);
+    }
+  });
+}
+
+export function dbLogActivity(
+  user: Pick<UserAccount, "id" | "name" | "role"> | null,
+  action: string,
+  detail: string
+): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO activity_log (id, user_id, user_name, user_role, action, detail, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    user?.id ?? null,
+    user?.name ?? "System",
+    user?.role ?? "System",
+    action,
+    detail,
+    new Date().toISOString()
+  );
+}
+
+export function dbListActivityLog(limit = 50): ActivityLogEntry[] {
+  const db = getDb();
+  return (
+    db
+      .prepare("SELECT * FROM activity_log ORDER BY created_at DESC LIMIT ?")
+      .all(limit) as Array<Record<string, unknown>>
+  ).map((r) => ({
+    id: String(r.id),
+    userId: r.user_id ? String(r.user_id) : null,
+    userName: String(r.user_name),
+    userRole: String(r.user_role),
+    action: String(r.action),
+    detail: String(r.detail),
+    createdAt: String(r.created_at),
+  }));
+}
+
+export interface BackupFileInfo {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export function dbCreateBackupFile(prefix = "adnex-invoice-backup"): {
+  filename: string;
+  filePath: string;
+  buffer: Buffer;
+} {
+  const db = getDb();
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[:.]/g, "-")
+    .slice(0, 19);
+  const filename = `${prefix}-${stamp}.db`;
+  const filePath = path.join(BACKUPS_DIR, filename);
+  fs.copyFileSync(DB_PATH, filePath);
+  const buffer = fs.readFileSync(filePath);
+  return { filename, filePath, buffer };
+}
+
+export function dbListBackups(): BackupFileInfo[] {
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  const files = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => f.endsWith(".db") && !f.startsWith(".tmp-"));
+  return files
+    .map((filename) => {
+      const stat = fs.statSync(path.join(BACKUPS_DIR, filename));
+      return {
+        filename,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+const REQUIRED_BACKUP_TABLES = [
+  "business_profile",
+  "customers",
+  "items",
+  "invoices",
+  "invoice_lines",
+  "numbering_counters",
+];
+
+export function dbValidateAndRestoreBackup(
+  uploadedBuffer: Buffer,
+  actor: UserAccount
+): { safetyBackupFilename: string } {
+  if (!uploadedBuffer || uploadedBuffer.length < 100) {
+    throw new Error("Invalid backup file: file is empty or too small.");
+  }
+  const header = uploadedBuffer.subarray(0, 16).toString("utf8");
+  if (!header.startsWith("SQLite format 3")) {
+    throw new Error("Invalid backup file: not a SQLite database.");
+  }
+
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  const tmpPath = path.join(BACKUPS_DIR, `.tmp-restore-${Date.now()}.db`);
+  fs.writeFileSync(tmpPath, uploadedBuffer);
+
+  try {
+    const testDb = new DatabaseSync(tmpPath, { readOnly: true });
+    try {
+      const tables = (
+        testDb
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .all() as Array<{ name: string }>
+      ).map((t) => t.name);
+      for (const reqTable of REQUIRED_BACKUP_TABLES) {
+        if (!tables.includes(reqTable)) {
+          throw new Error(
+            `Invalid backup file: missing required table "${reqTable}".`
+          );
+        }
+      }
+      const bp = testDb
+        .prepare("SELECT COUNT(*) AS count FROM business_profile")
+        .get() as { count: number };
+      if (bp.count < 1) {
+        throw new Error(
+          "Invalid backup file: business_profile table is empty."
+        );
+      }
+    } finally {
+      testDb.close();
+    }
+
+    // Valid SQLite ADNEX database — save safety backup of current DB first
+    const safety = dbCreateBackupFile("safety-before-restore");
+
+    if (globalThis.__adnexSqliteDb) {
+      globalThis.__adnexSqliteDb.close();
+      globalThis.__adnexSqliteDb = undefined;
+    }
+
+    for (const suffix of ["-wal", "-shm", "-journal"]) {
+      const sidecar = `${DB_PATH}${suffix}`;
+      if (fs.existsSync(sidecar)) {
+        fs.unlinkSync(sidecar);
+      }
+    }
+
+    fs.copyFileSync(tmpPath, DB_PATH);
+
+    // Re-open and run migrations so restored DB has users/sessions/settings/activity_log
+    const restoredDb = getDb();
+    restoredDb.exec("DELETE FROM sessions;");
+    dbLogActivity(
+      actor,
+      "restore_performed",
+      `Restored database from uploaded backup (safety backup: ${safety.filename})`
+    );
+
+    return { safetyBackupFilename: safety.filename };
+  } finally {
+    if (fs.existsSync(tmpPath)) {
+      fs.unlinkSync(tmpPath);
+    }
+  }
 }
