@@ -41,6 +41,17 @@ npm.cmd run start
 ```
 Open **http://localhost:3200** in your browser.
 
+### Windows Desktop App (Electron — Phase 7A)
+```powershell
+cd C:\Projects\adnex-invoice
+npm.cmd install
+npm.cmd run desktop
+```
+This builds the Next.js app if needed, starts the local server bound to `127.0.0.1` (preferring port `3200`, or another free local port if `3200` is busy), and opens the **ADNEX Invoice** desktop window. External links (WhatsApp share, `mailto:`) open in your system browser/mail app, and A4 **Print / Save as PDF** works natively.
+
+- **Desktop Database:** `%APPDATA%\ADNEX Invoice\adnex-invoice.db` (separate from `data/adnex-invoice.db` used in web/dev mode)
+- **Desktop Backups:** `Documents\ADNEX Invoice Backups`
+
 ### Developer Checks
 - `npm.cmd run typecheck` — TypeScript check
 - `npm.cmd run lint` — ESLint check
@@ -88,7 +99,7 @@ Open **http://localhost:3200** in your browser.
 
 ## Later Phases (Not Built — Require Separate Approval)
 
-- Windows desktop wrapper / installer
+- Windows NSIS installer / `.exe` packaging (Phase 7B)
 - Thermal counter receipt printing
 - Customer self-service portal
 - Official WhatsApp Business API / automated email sending

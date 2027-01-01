@@ -62,9 +62,13 @@ export interface PersistedState {
   appSettings: AppSettings;
 }
 
-const DB_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DB_DIR, "adnex-invoice.db");
-const BACKUPS_DIR = path.join(process.cwd(), "backups");
+const DB_PATH = process.env.ADNEX_DB_PATH
+  ? path.resolve(process.env.ADNEX_DB_PATH)
+  : path.join(process.cwd(), "data", "adnex-invoice.db");
+const DB_DIR = path.dirname(DB_PATH);
+const BACKUPS_DIR = process.env.ADNEX_BACKUPS_DIR
+  ? path.resolve(process.env.ADNEX_BACKUPS_DIR)
+  : path.join(process.cwd(), "backups");
 
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString("hex");

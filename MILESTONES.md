@@ -9,4 +9,6 @@ Build one milestone per Antigravity prompt. Verify each push on GitHub before st
 - [x] **Milestone 5 — Roles, settings, backup:** Owner/Admin/Cashier logins, business/numbering settings, Malayalam labels, backup/restore with non-destructive restore test.
 - [x] **Milestone 6 — QA and demo readiness:** End-to-end checks, demo data polish, README run/setup guide for a client install, known-limitations list. No real client data or go-live without separate approval.
 
-Optional later phases (not in the 6, each needs separate approval): Windows desktop wrapper/installer, thermal printing, customer portal, official WhatsApp API, e-invoice integration, hosted deployment.
+Optional later phases (not in the 6, each needs separate approval):
+- [x] **Phase 7A — Electron Windows desktop wrapper:** Desktop window via `npm.cmd run desktop` bound to `127.0.0.1` (prefers port `3200`, auto-fallbacks if busy), AppData SQLite database, `Documents\ADNEX Invoice Backups`, single-instance lock, external browser links, and native Print/PDF.
+- [ ] **Phase 7B & beyond:** Windows NSIS installer/.exe packaging, thermal printing, customer portal, official WhatsApp API, e-invoice integration, hosted deployment.

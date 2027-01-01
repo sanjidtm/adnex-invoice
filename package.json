@@ -2,11 +2,13 @@
   "name": "adnex-invoice",
   "version": "0.1.0",
   "private": true,
+  "main": "electron/main.js",
   "description": "Original GST invoice generator by ADNEX for Indian small businesses, agencies, and consultants.",
   "scripts": {
     "dev": "next dev -p 3200",
     "build": "next build",
     "start": "next start -p 3200",
+    "desktop": "node electron/launch.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },
@@ -25,6 +27,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.5",
     "@types/react-dom": "^19.1.5",
+    "electron": "^45.8.3",
     "eslint": "^9.27.0",
     "eslint-config-next": "^15.3.3",
     "tailwindcss": "^4.1.7",
