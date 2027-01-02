@@ -17,6 +17,7 @@ import {
   TrendingUp,
   Landmark,
   Banknote,
+  Repeat,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 import { computeAccountBalancePaise } from "@/lib/accounts";
@@ -53,6 +54,7 @@ export default function DashboardPage() {
     otherIncomes,
     accounts,
     transfers,
+    recurringExpenses,
   } = useDemoStore();
 
   const invoiceSummaries = useMemo(() => {
@@ -171,6 +173,18 @@ export default function DashboardPage() {
     thisMonthInvoiceIncomePaise + thisMonthOtherIncomePaise;
   const thisMonthNetPlPaise =
     thisMonthTotalIncomePaise - thisMonthExpensesPaise;
+
+  const todayIso = getTodayIso();
+  const dueRecurringExpenses = recurringExpenses.filter(
+    (r) =>
+      r.status === "Active" &&
+      r.nextDueDate <= todayIso &&
+      (!r.endDate || r.nextDueDate <= r.endDate)
+  );
+  const dueRecurringTotalPaise = dueRecurringExpenses.reduce(
+    (sum, r) => sum + toPaise(r.amountInr),
+    0
+  );
 
   const summaryCards = [
     {
@@ -467,6 +481,42 @@ export default function DashboardPage() {
             </div>
           </Link>
         </div>
+
+        {/* Due Recurring Expenses Reminder */}
+        {dueRecurringExpenses.length > 0 && (
+          <Link
+            href="/expenses"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 shadow-xs transition hover:border-amber-300"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+                <Repeat className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-amber-950">
+                  {t(language, "dash_due_recurring_exp")}:{" "}
+                  {dueRecurringExpenses.length} due (
+                  {formatInrFromPaise(dueRecurringTotalPaise, {
+                    showDecimals: false,
+                  })}
+                  )
+                </p>
+                <p className="text-xs text-amber-800">
+                  {dueRecurringExpenses
+                    .slice(0, 3)
+                    .map((r) => r.name)
+                    .join(", ")}
+                  {dueRecurringExpenses.length > 3 ? "…" : ""} — Click to record
+                  or skip
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-900">
+              Review in Expenses
+              <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+        )}
       </section>
 
       {/* Main Grid: Recent Invoices + Quick Actions */}

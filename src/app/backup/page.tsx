@@ -66,7 +66,7 @@ export default function BackupPage() {
     const blob = await res.blob();
     const disposition = res.headers.get("Content-Disposition") ?? "";
     const match = disposition.match(/filename="([^"]+)"/);
-    const filename = match?.[1] ?? "adnex-invoice-backup.db";
+    const filename = match?.[1] ?? "adnex-invoice-backup.zip";
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -83,7 +83,7 @@ export default function BackupPage() {
     setError("");
 
     if (!file) {
-      setError("Please select a .db backup file.");
+      setError("Please select a .zip or .db backup file.");
       return;
     }
     if (confirmText.trim() !== "RESTORE") {
@@ -147,7 +147,7 @@ export default function BackupPage() {
               Download Database Backup
             </h2>
             <p className="text-xs text-slate-500">
-              Creates a consistent snapshot in <code>backups/</code> and
+              Creates a ZIP backup (SQLite database + bill attachments) and
               downloads it.
             </p>
           </div>
@@ -157,7 +157,7 @@ export default function BackupPage() {
             className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
           >
             <Download className="h-4 w-4" />
-            <span>Download Backup (.db)</span>
+            <span>Download Backup (.zip)</span>
           </button>
         </div>
 
@@ -225,12 +225,12 @@ export default function BackupPage() {
                 htmlFor="restore-file"
                 className="block text-sm font-medium text-slate-700"
               >
-                Backup File (.db)
+                Backup File (.zip or .db)
               </label>
               <input
                 id="restore-file"
                 type="file"
-                accept=".db"
+                accept=".zip,.db"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 className="mt-1.5 block w-full text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
               />

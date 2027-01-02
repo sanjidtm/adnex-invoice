@@ -23,6 +23,7 @@ import {
   OtherIncome,
   Payment,
   Quote,
+  RecurringExpenseTemplate,
   RecurringTemplate,
   UserAccount,
 } from "@/types/invoice";
@@ -50,6 +51,7 @@ interface DemoStoreContextValue {
   otherIncomes: OtherIncome[];
   accounts: MoneyAccount[];
   transfers: AccountTransfer[];
+  recurringExpenses: RecurringExpenseTemplate[];
   counters: Record<DocCounterType, NumberingCounter>;
   appSettings: AppSettings;
   refreshState: () => Promise<void>;
@@ -152,6 +154,29 @@ interface DemoStoreContextValue {
     transfer: Omit<AccountTransfer, "id" | "createdAt">
   ) => Promise<MutateResult<AccountTransfer>>;
   deleteTransfer: (id: string) => Promise<MutateResult>;
+  addRecurringExpense: (
+    template: Omit<RecurringExpenseTemplate, "id" | "createdAt">
+  ) => Promise<MutateResult<RecurringExpenseTemplate>>;
+  updateRecurringExpense: (
+    id: string,
+    template: Omit<RecurringExpenseTemplate, "id" | "createdAt">
+  ) => Promise<MutateResult<RecurringExpenseTemplate>>;
+  deleteRecurringExpense: (id: string) => Promise<MutateResult>;
+  recordRecurringExpense: (
+    templateId: string,
+    overrides?: {
+      expectedDueDate?: string;
+      expenseDate?: string;
+      amountInr?: number;
+      paymentMode?: Expense["paymentMode"];
+      accountId?: string;
+      notes?: string;
+    }
+  ) => Promise<MutateResult<{ expense: Expense; nextDueDate: string }>>;
+  skipRecurringExpenseCycle: (
+    templateId: string,
+    expectedDueDate?: string
+  ) => Promise<MutateResult>;
 }
 
 const DEFAULT_COUNTERS: Record<DocCounterType, NumberingCounter> = {
@@ -193,6 +218,9 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
   const [otherIncomes, setOtherIncomes] = useState<OtherIncome[]>([]);
   const [accounts, setAccounts] = useState<MoneyAccount[]>([]);
   const [transfers, setTransfers] = useState<AccountTransfer[]>([]);
+  const [recurringExpenses, setRecurringExpenses] = useState<
+    RecurringExpenseTemplate[]
+  >([]);
   const [counters, setCounters] =
     useState<Record<DocCounterType, NumberingCounter>>(DEFAULT_COUNTERS);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -212,6 +240,7 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
       setOtherIncomes(state.otherIncomes ?? []);
       setAccounts(state.accounts ?? []);
       setTransfers(state.transfers ?? []);
+      setRecurringExpenses(state.recurringExpenses ?? []);
       if (state.counters) setCounters(state.counters);
       if (state.appSettings) setAppSettings(state.appSettings);
       if (state.currentUser) setCurrentUser(state.currentUser);
@@ -347,6 +376,7 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         otherIncomes,
         accounts,
         transfers,
+        recurringExpenses,
         counters,
         appSettings,
         refreshState,
@@ -404,6 +434,18 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         updateTransfer: (id, transfer) =>
           mutate<AccountTransfer>("updateTransfer", { id, transfer }),
         deleteTransfer: (id) => mutate("deleteTransfer", { id }),
+        addRecurringExpense: (template) =>
+          mutate<RecurringExpenseTemplate>("addRecurringExpense", template),
+        updateRecurringExpense: (id, template) =>
+          mutate<RecurringExpenseTemplate>("updateRecurringExpense", {
+            id,
+            template,
+          }),
+        deleteRecurringExpense: (id) => mutate("deleteRecurringExpense", { id }),
+        recordRecurringExpense: (templateId, overrides) =>
+          mutate("recordRecurringExpense", { templateId, overrides }),
+        skipRecurringExpenseCycle: (templateId, expectedDueDate) =>
+          mutate("skipRecurringExpenseCycle", { templateId, expectedDueDate }),
       }}
     >
       {children}

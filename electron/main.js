@@ -171,6 +171,7 @@ async function createDesktopWindow() {
   const userDataDir = app.getPath("userData");
   fs.mkdirSync(userDataDir, { recursive: true });
   const dbPath = path.join(userDataDir, "adnex-invoice-real.db");
+  const attachmentsDir = path.join(userDataDir, "attachments");
   const backupsDir = path.join(app.getPath("documents"), "ADNEX Invoice Backups");
   const logPath = path.join(userDataDir, "server.log");
   const logStream = fs.createWriteStream(logPath, { flags: "w" });
@@ -236,6 +237,7 @@ async function createDesktopWindow() {
         PORT: String(port),
         HOSTNAME: "127.0.0.1",
         ADNEX_DB_PATH: dbPath,
+        ADNEX_ATTACHMENTS_DIR: attachmentsDir,
         ADNEX_BACKUPS_DIR: backupsDir,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -262,6 +264,7 @@ async function createDesktopWindow() {
           ELECTRON_RUN_AS_NODE: "1",
           NODE_ENV: "production",
           ADNEX_DB_PATH: dbPath,
+          ADNEX_ATTACHMENTS_DIR: attachmentsDir,
           ADNEX_BACKUPS_DIR: backupsDir,
         },
         stdio: ["ignore", "pipe", "pipe"],

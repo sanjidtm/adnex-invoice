@@ -13,6 +13,10 @@ import {
   AlertCircle,
   Check,
   X,
+  Repeat,
+  Paperclip,
+  ExternalLink,
+  SkipForward,
 } from "lucide-react";
 import { useDemoStore } from "@/context/DemoStoreContext";
 import { defaultAccountIdForPaymentMode } from "@/lib/accounts";
@@ -23,9 +27,12 @@ import {
   ExpensePaymentMode,
   OtherIncome,
   OtherIncomeCategory,
+  RecurringExpenseFrequency,
+  RecurringExpenseTemplate,
+  RecurringStatus,
 } from "@/types/invoice";
 
-type ActiveTab = "expenses" | "other_income" | "categories";
+type ActiveTab = "expenses" | "other_income" | "recurring" | "categories";
 type DatePreset =
   | "today"
   | "this_month"
@@ -93,6 +100,8 @@ export default function ExpensesPage() {
     expenses,
     otherIncomes,
     accounts,
+    recurringExpenses,
+    refreshState,
     addExpense,
     updateExpense,
     deleteExpense,
@@ -102,6 +111,11 @@ export default function ExpensesPage() {
     addExpenseCategory,
     updateExpenseCategory,
     deleteExpenseCategory,
+    addRecurringExpense,
+    updateRecurringExpense,
+    deleteRecurringExpense,
+    recordRecurringExpense,
+    skipRecurringExpenseCycle,
   } = useDemoStore();
 
   const canManage =
@@ -137,7 +151,28 @@ export default function ExpensesPage() {
   const [expVendorGstin, setExpVendorGstin] = useState("");
   const [expGstRate, setExpGstRate] = useState("0");
   const [expGstAmount, setExpGstAmount] = useState("0");
+  const [expAttachmentFile, setExpAttachmentFile] = useState<File | null>(null);
+  const [expExistingAttachment, setExpExistingAttachment] = useState<string>("");
+  const [recordingTemplate, setRecordingTemplate] =
+    useState<RecurringExpenseTemplate | null>(null);
   const [expSaving, setExpSaving] = useState(false);
+
+  // Recurring Expense Template Modal State
+  const [showRecForm, setShowRecForm] = useState(false);
+  const [editingRecId, setEditingRecId] = useState<string | null>(null);
+  const [recName, setRecName] = useState("");
+  const [recCategoryId, setRecCategoryId] = useState("");
+  const [recVendor, setRecVendor] = useState("");
+  const [recAmount, setRecAmount] = useState("");
+  const [recMode, setRecMode] = useState<ExpensePaymentMode>("Bank Transfer");
+  const [recAccountId, setRecAccountId] = useState("");
+  const [recFreq, setRecFreq] = useState<RecurringExpenseFrequency>("Monthly");
+  const [recStartDate, setRecStartDate] = useState(today);
+  const [recNextDueDate, setRecNextDueDate] = useState(today);
+  const [recEndDate, setRecEndDate] = useState("");
+  const [recStatus, setRecStatus] = useState<RecurringStatus>("Active");
+  const [recNotes, setRecNotes] = useState("");
+  const [recSaving, setRecSaving] = useState(false);
 
   // Other Income Form State
   const [showIncomeForm, setShowIncomeForm] = useState(false);
@@ -160,7 +195,7 @@ export default function ExpensesPage() {
 
   // Delete Confirmation State
   const [pendingDelete, setPendingDelete] = useState<{
-    kind: "expense" | "income" | "category";
+    kind: "expense" | "income" | "category" | "recurring";
     id: string;
     label: string;
   } | null>(null);
@@ -184,6 +219,17 @@ export default function ExpensesPage() {
   const activeCategories = useMemo(
     () => expenseCategories.filter((c) => c.isActive),
     [expenseCategories]
+  );
+
+  const dueRecurringExpenses = useMemo(
+    () =>
+      recurringExpenses.filter(
+        (r) =>
+          r.status === "Active" &&
+          r.nextDueDate <= today &&
+          (!r.endDate || r.nextDueDate <= r.endDate)
+      ),
+    [recurringExpenses, today]
   );
 
   const handlePresetChange = (next: DatePreset) => {
@@ -272,6 +318,7 @@ export default function ExpensesPage() {
 
   const openNewExpense = () => {
     setFeedback(null);
+    setRecordingTemplate(null);
     setEditingExpenseId(null);
     setExpDate(today);
     setExpCategoryId(activeCategories[0]?.id ?? "");
@@ -285,11 +332,35 @@ export default function ExpensesPage() {
     setExpVendorGstin("");
     setExpGstRate("0");
     setExpGstAmount("0");
+    setExpAttachmentFile(null);
+    setExpExistingAttachment("");
+    setShowExpenseForm(true);
+  };
+
+  const openRecordFromTemplate = (tpl: RecurringExpenseTemplate) => {
+    setFeedback(null);
+    setRecordingTemplate(tpl);
+    setEditingExpenseId(null);
+    setExpDate(today);
+    setExpCategoryId(tpl.categoryId);
+    setExpVendor(tpl.vendorName);
+    setExpAmount(String(tpl.amountInr));
+    setExpMode(tpl.paymentMode);
+    setExpAccountId(tpl.accountId);
+    setExpRef("");
+    setExpNotes(tpl.notes || `Recurring: ${tpl.name}`);
+    setExpShowGst(false);
+    setExpVendorGstin("");
+    setExpGstRate("0");
+    setExpGstAmount("0");
+    setExpAttachmentFile(null);
+    setExpExistingAttachment("");
     setShowExpenseForm(true);
   };
 
   const openEditExpense = (exp: Expense) => {
     setFeedback(null);
+    setRecordingTemplate(null);
     setEditingExpenseId(exp.id);
     setExpDate(exp.expenseDate);
     setExpCategoryId(exp.categoryId);
@@ -305,6 +376,8 @@ export default function ExpensesPage() {
     setExpVendorGstin(exp.vendorGstin);
     setExpGstRate(String(exp.gstRate ?? 0));
     setExpGstAmount(String(exp.gstAmountInr ?? 0));
+    setExpAttachmentFile(null);
+    setExpExistingAttachment(exp.attachmentFilename ?? "");
     setShowExpenseForm(true);
   };
 
@@ -344,19 +417,69 @@ export default function ExpensesPage() {
     };
 
     setExpSaving(true);
-    const res = editingExpenseId
-      ? await updateExpense(editingExpenseId, payload)
-      : await addExpense(payload);
-    setExpSaving(false);
-
-    if (!res.ok) {
-      setFeedback({ type: "error", text: res.error });
-      return;
+    let savedExpenseId: string | null = editingExpenseId;
+    if (recordingTemplate) {
+      const recRes = await recordRecurringExpense(recordingTemplate.id, {
+        expectedDueDate: recordingTemplate.nextDueDate,
+        expenseDate: payload.expenseDate,
+        amountInr: payload.amountInr,
+        paymentMode: payload.paymentMode,
+        accountId: payload.accountId,
+        notes: payload.notes,
+      });
+      if (!recRes.ok) {
+        setExpSaving(false);
+        setFeedback({ type: "error", text: recRes.error });
+        return;
+      }
+      savedExpenseId = recRes.data.expense.id;
+    } else {
+      const res = editingExpenseId
+        ? await updateExpense(editingExpenseId, payload)
+        : await addExpense(payload);
+      if (!res.ok) {
+        setExpSaving(false);
+        setFeedback({ type: "error", text: res.error });
+        return;
+      }
+      if (!editingExpenseId && res.data) {
+        savedExpenseId = res.data.id;
+      }
     }
+
+    if (expAttachmentFile && savedExpenseId) {
+      const fd = new FormData();
+      fd.append("file", expAttachmentFile);
+      const attRes = await fetch(
+        `/api/expenses/${savedExpenseId}/attachment`,
+        { method: "POST", body: fd }
+      );
+      const attJson = (await attRes.json()) as { ok: boolean; error?: string };
+      if (!attRes.ok || !attJson.ok) {
+        setExpSaving(false);
+        await refreshState();
+        setShowExpenseForm(false);
+        setFeedback({
+          type: "error",
+          text: `Expense saved, but attachment upload failed: ${
+            attJson.error ?? "Invalid file"
+          }`,
+        });
+        return;
+      }
+      await refreshState();
+    }
+
+    setExpSaving(false);
     setShowExpenseForm(false);
+    setRecordingTemplate(null);
     setFeedback({
       type: "success",
-      text: editingExpenseId ? "Expense updated." : "Expense added.",
+      text: recordingTemplate
+        ? `Recorded recurring expense "${recordingTemplate.name}".`
+        : editingExpenseId
+        ? "Expense updated."
+        : "Expense added.",
     });
   };
 
@@ -449,6 +572,91 @@ export default function ExpensesPage() {
     setFeedback({ type: "success", text: `Category "${res.data.name}" added.` });
   };
 
+  const openNewRec = () => {
+    setFeedback(null);
+    setEditingRecId(null);
+    setRecName("");
+    setRecCategoryId(activeCategories[0]?.id ?? "");
+    setRecVendor("");
+    setRecAmount("");
+    setRecMode("Bank Transfer");
+    setRecAccountId(defaultAccountIdForPaymentMode("Bank Transfer", accounts));
+    setRecFreq("Monthly");
+    setRecStartDate(today);
+    setRecNextDueDate(today);
+    setRecEndDate("");
+    setRecStatus("Active");
+    setRecNotes("");
+    setShowRecForm(true);
+  };
+
+  const openEditRec = (tpl: RecurringExpenseTemplate) => {
+    setFeedback(null);
+    setEditingRecId(tpl.id);
+    setRecName(tpl.name);
+    setRecCategoryId(tpl.categoryId);
+    setRecVendor(tpl.vendorName);
+    setRecAmount(String(tpl.amountInr));
+    setRecMode(tpl.paymentMode);
+    setRecAccountId(tpl.accountId);
+    setRecFreq(tpl.frequency);
+    setRecStartDate(tpl.startDate);
+    setRecNextDueDate(tpl.nextDueDate);
+    setRecEndDate(tpl.endDate ?? "");
+    setRecStatus(tpl.status);
+    setRecNotes(tpl.notes);
+    setShowRecForm(true);
+  };
+
+  const handleSaveRec = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    const amountNum = Number(recAmount);
+    if (!recName.trim()) {
+      setFeedback({ type: "error", text: "Template name is required." });
+      return;
+    }
+    if (!recCategoryId) {
+      setFeedback({ type: "error", text: "Category is required." });
+      return;
+    }
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      setFeedback({ type: "error", text: "Amount must be greater than zero." });
+      return;
+    }
+    setRecSaving(true);
+    const payload: Omit<RecurringExpenseTemplate, "id" | "createdAt"> = {
+      name: recName.trim(),
+      categoryId: recCategoryId,
+      vendorName: recVendor.trim(),
+      amountInr: amountNum,
+      paymentMode: recMode,
+      accountId:
+        recAccountId || defaultAccountIdForPaymentMode(recMode, accounts),
+      frequency: recFreq,
+      startDate: recStartDate,
+      nextDueDate: recNextDueDate,
+      endDate: recEndDate || undefined,
+      status: recStatus,
+      notes: recNotes.trim(),
+    };
+    const res = editingRecId
+      ? await updateRecurringExpense(editingRecId, payload)
+      : await addRecurringExpense(payload);
+    setRecSaving(false);
+    if (!res.ok) {
+      setFeedback({ type: "error", text: res.error });
+      return;
+    }
+    setShowRecForm(false);
+    setFeedback({
+      type: "success",
+      text: editingRecId
+        ? "Recurring expense updated."
+        : "Recurring expense created.",
+    });
+  };
+
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
     setFeedback(null);
@@ -457,6 +665,8 @@ export default function ExpensesPage() {
         ? await deleteExpense(pendingDelete.id)
         : pendingDelete.kind === "income"
         ? await deleteOtherIncome(pendingDelete.id)
+        : pendingDelete.kind === "recurring"
+        ? await deleteRecurringExpense(pendingDelete.id)
         : await deleteExpenseCategory(pendingDelete.id);
     setPendingDelete(null);
     if (!res.ok) {
@@ -503,6 +713,16 @@ export default function ExpensesPage() {
             Add Other Income
           </button>
         )}
+        {canManage && tab === "recurring" && (
+          <button
+            type="button"
+            onClick={openNewRec}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
+          >
+            <Plus className="h-4 w-4" />
+            Add Recurring Template
+          </button>
+        )}
       </div>
 
       {!canManage && (
@@ -532,6 +752,77 @@ export default function ExpensesPage() {
             <X className="h-4 w-4" />
           </button>
         </div>
+      )}
+
+      {/* Due Recurring Expenses */}
+      {dueRecurringExpenses.length > 0 && (
+        <section className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Repeat className="h-4 w-4 text-amber-700" />
+              <h2 className="text-sm font-semibold text-amber-950">
+                Due Recurring Expenses ({dueRecurringExpenses.length})
+              </h2>
+            </div>
+            <span className="text-xs text-amber-800">
+              Confirm each cycle manually — nothing is auto-recorded.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {dueRecurringExpenses.map((tpl) => (
+              <div
+                key={tpl.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white px-3.5 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900">
+                    {tpl.name} •{" "}
+                    {formatInrFromPaise(toPaise(tpl.amountInr), {
+                      showDecimals: true,
+                    })}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {categoryMap.get(tpl.categoryId) ?? ""} • Due{" "}
+                    {formatDisplayDate(tpl.nextDueDate)} ({tpl.frequency})
+                  </p>
+                </div>
+                {canManage && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openRecordFromTemplate(tpl)}
+                      className="rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Record Expense
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await skipRecurringExpenseCycle(
+                          tpl.id,
+                          tpl.nextDueDate
+                        );
+                        if (!res.ok) {
+                          setFeedback({ type: "error", text: res.error });
+                        } else {
+                          setFeedback({
+                            type: "success",
+                            text: `Skipped cycle for "${tpl.name}".`,
+                          });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      title="Skip this due cycle without recording"
+                    >
+                      <SkipForward className="h-3.5 w-3.5" />
+                      Skip
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Tabs */}
@@ -565,6 +856,18 @@ export default function ExpensesPage() {
         >
           <TrendingUp className="h-4 w-4" />
           Other Income ({otherIncomes.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("recurring")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+            tab === "recurring"
+              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Repeat className="h-4 w-4" />
+          Recurring ({recurringExpenses.length})
         </button>
         {canManage && (
           <button
@@ -782,9 +1085,23 @@ export default function ExpensesPage() {
                       <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-700">
                         {accountMap.get(exp.accountId) ?? "Cash in Hand"}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate">
-                        {[exp.reference, exp.notes].filter(Boolean).join(" • ") ||
-                          "—"}
+                      <td className="px-4 py-3 text-xs text-slate-600 max-w-xs">
+                        <div className="truncate">
+                          {[exp.reference, exp.notes]
+                            .filter(Boolean)
+                            .join(" • ") || "—"}
+                        </div>
+                        {exp.attachmentFilename && (
+                          <a
+                            href={`/api/expenses/${exp.id}/attachment`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline"
+                          >
+                            <Paperclip className="h-3 w-3" />
+                            {exp.attachmentFilename}
+                          </a>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-right font-semibold text-slate-900">
                         {formatInrFromPaise(toPaise(exp.amountInr))}
@@ -911,6 +1228,120 @@ export default function ExpensesPage() {
                               }
                               className="rounded p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
                               title="Delete other income"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Recurring Expenses Tab */}
+      {tab === "recurring" && (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          {recurringExpenses.length === 0 ? (
+            <div className="px-6 py-10 text-center">
+              <p className="text-sm font-medium text-slate-700">
+                No recurring expense templates yet.
+              </p>
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={openNewRec}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Recurring Template
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Template</th>
+                    <th className="px-4 py-3">Category</th>
+                    <th className="px-4 py-3">Frequency</th>
+                    <th className="px-4 py-3">Next Due</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                    {canManage && <th className="px-4 py-3 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {recurringExpenses.map((tpl) => (
+                    <tr key={tpl.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">
+                          {tpl.name}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {tpl.vendorName || "—"} •{" "}
+                          {accountMap.get(tpl.accountId) ?? "Cash in Hand"}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {categoryMap.get(tpl.categoryId) ?? "Unknown"}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {tpl.frequency}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {formatDisplayDate(tpl.nextDueDate)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium border ${
+                            tpl.status === "Active"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
+                          }`}
+                        >
+                          {tpl.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold text-slate-900">
+                        {formatInrFromPaise(toPaise(tpl.amountInr))}
+                      </td>
+                      {canManage && (
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {tpl.status === "Active" && (
+                              <button
+                                type="button"
+                                onClick={() => openRecordFromTemplate(tpl)}
+                                className="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                              >
+                                Record
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditRec(tpl)}
+                              className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                              title="Edit template"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({
+                                  kind: "recurring",
+                                  id: tpl.id,
+                                  label: `recurring template "${tpl.name}"`,
+                                })
+                              }
+                              className="rounded p-1 text-rose-500 hover:bg-rose-50"
+                              title="Delete template"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
@@ -1272,6 +1703,50 @@ export default function ExpensesPage() {
                 )}
               </div>
 
+              {/* Bill / Receipt Attachment */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Bill / Receipt Attachment (JPG, PNG, or PDF — max 10 MB)
+                </label>
+                {editingExpenseId && expExistingAttachment && (
+                  <div className="flex items-center justify-between rounded border border-slate-200 bg-white px-3 py-1.5 text-xs">
+                    <a
+                      href={`/api/expenses/${editingExpenseId}/attachment`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 font-medium text-blue-600 hover:underline truncate"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      {expExistingAttachment}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const delRes = await fetch(
+                          `/api/expenses/${editingExpenseId}/attachment`,
+                          { method: "DELETE" }
+                        );
+                        if (delRes.ok) {
+                          setExpExistingAttachment("");
+                          await refreshState();
+                        }
+                      }}
+                      className="text-rose-600 hover:underline shrink-0 ml-2"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                  onChange={(e) =>
+                    setExpAttachmentFile(e.target.files?.[0] ?? null)
+                  }
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-emerald-700 hover:file:bg-emerald-100"
+                />
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1290,6 +1765,242 @@ export default function ExpensesPage() {
                     : editingExpenseId
                     ? "Save Changes"
                     : "Save Expense"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Recurring Expense Template Modal */}
+      {showRecForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h2 className="text-lg font-semibold text-slate-900">
+                {editingRecId
+                  ? "Edit Recurring Expense"
+                  : "Add Recurring Expense Template"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowRecForm(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveRec} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Template Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={recName}
+                    onChange={(e) => setRecName(e.target.value)}
+                    placeholder="e.g. Office Rent, JioFiber"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Category *
+                  </label>
+                  <select
+                    required
+                    value={recCategoryId}
+                    onChange={(e) => setRecCategoryId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {expenseCategories
+                      .filter((c) => c.isActive || c.id === recCategoryId)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Vendor / Payee
+                  </label>
+                  <input
+                    type="text"
+                    value={recVendor}
+                    onChange={(e) => setRecVendor(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Amount (INR) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={recAmount}
+                    onChange={(e) => setRecAmount(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Frequency *
+                  </label>
+                  <select
+                    value={recFreq}
+                    onChange={(e) =>
+                      setRecFreq(e.target.value as RecurringExpenseFrequency)
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {(["Weekly", "Monthly", "Quarterly", "Yearly"] as const).map(
+                      (f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Mode *
+                  </label>
+                  <select
+                    value={recMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as ExpensePaymentMode;
+                      setRecMode(nextMode);
+                      setRecAccountId(
+                        defaultAccountIdForPaymentMode(nextMode, accounts)
+                      );
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {EXPENSE_PAYMENT_MODES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Account *
+                  </label>
+                  <select
+                    value={
+                      recAccountId ||
+                      defaultAccountIdForPaymentMode(recMode, accounts)
+                    }
+                    onChange={(e) => setRecAccountId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {accounts
+                      .filter((a) => a.isActive || a.id === recAccountId)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Start Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={recStartDate}
+                    onChange={(e) => setRecStartDate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Next Due Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={recNextDueDate}
+                    onChange={(e) => setRecNextDueDate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    End Date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={recEndDate}
+                    onChange={(e) => setRecEndDate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Status
+                  </label>
+                  <select
+                    value={recStatus}
+                    onChange={(e) =>
+                      setRecStatus(e.target.value as RecurringStatus)
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Paused">Paused</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={recNotes}
+                    onChange={(e) => setRecNotes(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRecForm(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recSaving}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {recSaving ? "Saving…" : "Save Template"}
                 </button>
               </div>
             </form>
@@ -1447,6 +2158,50 @@ export default function ExpensesPage() {
                   onChange={(e) => setIncNotes(e.target.value)}
                   placeholder="Optional details..."
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              {/* Bill / Receipt Attachment */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Bill / Receipt Attachment (JPG, PNG, or PDF — max 10 MB)
+                </label>
+                {editingExpenseId && expExistingAttachment && (
+                  <div className="flex items-center justify-between rounded border border-slate-200 bg-white px-3 py-1.5 text-xs">
+                    <a
+                      href={`/api/expenses/${editingExpenseId}/attachment`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 font-medium text-blue-600 hover:underline truncate"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      {expExistingAttachment}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const delRes = await fetch(
+                          `/api/expenses/${editingExpenseId}/attachment`,
+                          { method: "DELETE" }
+                        );
+                        if (delRes.ok) {
+                          setExpExistingAttachment("");
+                          await refreshState();
+                        }
+                      }}
+                      className="text-rose-600 hover:underline shrink-0 ml-2"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                  onChange={(e) =>
+                    setExpAttachmentFile(e.target.files?.[0] ?? null)
+                  }
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-emerald-700 hover:file:bg-emerald-100"
                 />
               </div>
 

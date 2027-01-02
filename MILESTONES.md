@@ -17,6 +17,6 @@ Optional later phases (not in the 6, each needs separate approval):
 Phase 8 — Income & Expense Management (3 milestones):
 - [x] **Phase 8 Milestone 1 — Expense & Other-Income Core:** Expenses & Other Income page (`/expenses` with tabs + category management), 14 seeded editable categories, optional GST fields, date/category/mode/search filters, Dashboard This Month cards, Reports category/mode summaries + CSV/Excel exports, backup/restore support, and Owner/Admin/Cashier server-side role enforcement.
 - [x] **Phase 8 Milestone 2 — Accounts, Transfers & Profit/Loss:** Cash/bank account balances, inter-account transfers, and Profit & Loss statement.
-- [ ] **Phase 8 Milestone 3 — Recurring Expenses, Attachments & Input GST:** Recurring expenses, bill/receipt attachments, GST input-credit report, budgets, and vendor payable tracking.
+- [x] **Phase 8 Milestone 3 — Recurring Expenses, Attachments & Input GST:** Recurring expenses (`Weekly`/`Monthly`/`Quarterly`/`Yearly` templates with due list, manual record/skip, duplicate protection), bill/receipt attachments (JPG/PNG/PDF max 10 MB, login-protected, bundled in `.zip` backup/restore), GST input-credit purchases report + CSV/Excel export, final Phase 8 QA, and `dist/ADNEX-Invoice-Setup-1.2.0.exe` release.
 
 - [ ] **Later phases:** Code signing, auto-update, thermal printing, customer portal, official WhatsApp API, e-invoice integration, hosted deployment.

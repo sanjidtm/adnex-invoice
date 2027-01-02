@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_BUSINESS_PROFILE } from "@/data/demo-data";
+import { createZipBuffer, extractZipBuffer } from "@/lib/zip";
 import {
   advanceDateByFrequency,
   computeInvoiceFinancials,
@@ -34,6 +35,8 @@ import {
   PaymentMode,
   Quote,
   QuoteStatus,
+  RecurringExpenseFrequency,
+  RecurringExpenseTemplate,
   RecurringFrequency,
   RecurringStatus,
   RecurringTemplate,
@@ -63,6 +66,7 @@ export interface PersistedState {
   otherIncomes: OtherIncome[];
   accounts: MoneyAccount[];
   transfers: AccountTransfer[];
+  recurringExpenses: RecurringExpenseTemplate[];
   counters: Record<DocCounterType, NumberingCounter>;
   appSettings: AppSettings;
 }
@@ -71,6 +75,9 @@ const DB_PATH = process.env.ADNEX_DB_PATH
   ? path.resolve(process.env.ADNEX_DB_PATH)
   : path.join(process.cwd(), "data", "adnex-invoice-real.db");
 const DB_DIR = path.dirname(DB_PATH);
+const ATTACHMENTS_DIR = process.env.ADNEX_ATTACHMENTS_DIR
+  ? path.resolve(process.env.ADNEX_ATTACHMENTS_DIR)
+  : path.join(DB_DIR, "attachments");
 const BACKUPS_DIR = process.env.ADNEX_BACKUPS_DIR
   ? path.resolve(process.env.ADNEX_BACKUPS_DIR)
   : path.join(process.cwd(), "backups");
@@ -378,6 +385,23 @@ function initSchemaAndSeed(db: DatabaseSync): void {
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS recurring_expenses (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      category_id TEXT NOT NULL REFERENCES expense_categories(id),
+      vendor_name TEXT NOT NULL DEFAULT '',
+      amount_inr REAL NOT NULL,
+      payment_mode TEXT NOT NULL,
+      account_id TEXT NOT NULL DEFAULT 'acc-cash',
+      frequency TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      next_due_date TEXT NOT NULL,
+      end_date TEXT,
+      status TEXT NOT NULL DEFAULT 'Active',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   try {
@@ -404,6 +428,18 @@ function initSchemaAndSeed(db: DatabaseSync): void {
     db.exec("ALTER TABLE other_income ADD COLUMN account_id TEXT NOT NULL DEFAULT 'acc-cash'");
   } catch {
     // column already exists
+  }
+  for (const stmt of [
+    "ALTER TABLE expenses ADD COLUMN attachment_filename TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE expenses ADD COLUMN attachment_mime TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE expenses ADD COLUMN attachment_size INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE expenses ADD COLUMN attachment_stored_name TEXT NOT NULL DEFAULT ''",
+  ]) {
+    try {
+      db.exec(stmt);
+    } catch {
+      // column already exists
+    }
   }
 
   withTransaction(db, () => {
@@ -744,6 +780,9 @@ export function getFullState(): PersistedState {
     vendorGstin: String(e.vendor_gstin ?? ""),
     gstRate: Number(e.gst_rate ?? 0),
     gstAmountInr: Number(e.gst_amount_inr ?? 0),
+    attachmentFilename: String(e.attachment_filename ?? "") || undefined,
+    attachmentMime: String(e.attachment_mime ?? "") || undefined,
+    attachmentSize: Number(e.attachment_size ?? 0) || undefined,
     createdAt: String(e.created_at),
   }));
 
@@ -790,6 +829,26 @@ export function getFullState(): PersistedState {
     createdAt: String(tr.created_at),
   }));
 
+  const recurringExpenseRows = db
+    .prepare("SELECT * FROM recurring_expenses ORDER BY next_due_date ASC, created_at DESC")
+    .all() as Array<Record<string, unknown>>;
+  const recurringExpenses: RecurringExpenseTemplate[] = recurringExpenseRows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    categoryId: String(r.category_id),
+    vendorName: String(r.vendor_name ?? ""),
+    amountInr: Number(r.amount_inr),
+    paymentMode: String(r.payment_mode) as ExpensePaymentMode,
+    accountId: String(r.account_id ?? "acc-cash"),
+    frequency: String(r.frequency) as RecurringExpenseFrequency,
+    startDate: String(r.start_date),
+    nextDueDate: String(r.next_due_date),
+    endDate: r.end_date ? String(r.end_date) : undefined,
+    status: String(r.status) as RecurringStatus,
+    notes: String(r.notes ?? ""),
+    createdAt: String(r.created_at),
+  }));
+
   return {
     businessProfile,
     customers,
@@ -804,6 +863,7 @@ export function getFullState(): PersistedState {
     otherIncomes,
     accounts,
     transfers,
+    recurringExpenses,
     counters,
     appSettings,
   };
@@ -2045,10 +2105,28 @@ export function dbCreateBackupFile(prefix = "adnex-invoice-backup"): {
     .toISOString()
     .replace(/[:.]/g, "-")
     .slice(0, 19);
-  const filename = `${prefix}-${stamp}.db`;
+  const filename = `${prefix}-${stamp}.zip`;
   const filePath = path.join(BACKUPS_DIR, filename);
-  fs.copyFileSync(DB_PATH, filePath);
-  const buffer = fs.readFileSync(filePath);
+
+  const entries: Array<{ name: string; data: Buffer }> = [
+    { name: "adnex-invoice.db", data: fs.readFileSync(DB_PATH) },
+  ];
+
+  if (fs.existsSync(ATTACHMENTS_DIR)) {
+    const attFiles = fs.readdirSync(ATTACHMENTS_DIR);
+    for (const f of attFiles) {
+      const full = path.join(ATTACHMENTS_DIR, f);
+      if (fs.statSync(full).isFile()) {
+        entries.push({
+          name: `attachments/${f}`,
+          data: fs.readFileSync(full),
+        });
+      }
+    }
+  }
+
+  const buffer = createZipBuffer(entries);
+  fs.writeFileSync(filePath, buffer);
   return { filename, filePath, buffer };
 }
 
@@ -2056,7 +2134,9 @@ export function dbListBackups(): BackupFileInfo[] {
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
   const files = fs
     .readdirSync(BACKUPS_DIR)
-    .filter((f) => f.endsWith(".db") && !f.startsWith(".tmp-"));
+    .filter(
+      (f) => (f.endsWith(".zip") || f.endsWith(".db")) && !f.startsWith(".tmp-")
+    );
   return files
     .map((filename) => {
       const stat = fs.statSync(path.join(BACKUPS_DIR, filename));
@@ -2085,14 +2165,50 @@ export function dbValidateAndRestoreBackup(
   if (!uploadedBuffer || uploadedBuffer.length < 100) {
     throw new Error("Invalid backup file: file is empty or too small.");
   }
-  const header = uploadedBuffer.subarray(0, 16).toString("utf8");
+
+  const isZip =
+    uploadedBuffer[0] === 0x50 &&
+    uploadedBuffer[1] === 0x4b &&
+    uploadedBuffer[2] === 0x03 &&
+    uploadedBuffer[3] === 0x04;
+
+  let dbBuffer: Buffer;
+  const attachmentFiles: Array<{ storedName: string; data: Buffer }> = [];
+
+  if (isZip) {
+    const entries = extractZipBuffer(uploadedBuffer);
+    const dbEntry = entries.find(
+      (e) =>
+        e.name === "adnex-invoice.db" ||
+        e.name.endsWith("/adnex-invoice.db") ||
+        e.name.endsWith(".db")
+    );
+    if (!dbEntry) {
+      throw new Error(
+        "Invalid ZIP backup: missing database file (adnex-invoice.db)."
+      );
+    }
+    dbBuffer = dbEntry.data;
+    for (const entry of entries) {
+      if (entry.name.startsWith("attachments/")) {
+        const base = path.basename(entry.name);
+        if (base && !base.includes("..")) {
+          attachmentFiles.push({ storedName: base, data: entry.data });
+        }
+      }
+    }
+  } else {
+    dbBuffer = uploadedBuffer;
+  }
+
+  const header = dbBuffer.subarray(0, 16).toString("utf8");
   if (!header.startsWith("SQLite format 3")) {
-    throw new Error("Invalid backup file: not a SQLite database.");
+    throw new Error("Invalid backup file: not a SQLite database or ZIP backup.");
   }
 
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
   const tmpPath = path.join(BACKUPS_DIR, `.tmp-restore-${Date.now()}.db`);
-  fs.writeFileSync(tmpPath, uploadedBuffer);
+  fs.writeFileSync(tmpPath, dbBuffer);
 
   try {
     const testDb = new DatabaseSync(tmpPath, { readOnly: true });
@@ -2121,7 +2237,7 @@ export function dbValidateAndRestoreBackup(
       testDb.close();
     }
 
-    // Valid SQLite ADNEX database — save safety backup of current DB first
+    // Valid ADNEX backup — save safety backup of current DB + attachments first
     const safety = dbCreateBackupFile("safety-before-restore");
 
     if (globalThis.__adnexSqliteDb) {
@@ -2138,13 +2254,26 @@ export function dbValidateAndRestoreBackup(
 
     fs.copyFileSync(tmpPath, DB_PATH);
 
-    // Re-open and run migrations so restored DB has users/sessions/settings/activity_log
+    if (isZip) {
+      fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+      for (const oldFile of fs.readdirSync(ATTACHMENTS_DIR)) {
+        const oldFull = path.join(ATTACHMENTS_DIR, oldFile);
+        if (fs.statSync(oldFull).isFile()) {
+          fs.unlinkSync(oldFull);
+        }
+      }
+      for (const att of attachmentFiles) {
+        fs.writeFileSync(path.join(ATTACHMENTS_DIR, att.storedName), att.data);
+      }
+    }
+
+    // Re-open and run migrations so restored DB has all latest columns/tables
     const restoredDb = getDb();
     restoredDb.exec("DELETE FROM sessions;");
     dbLogActivity(
       actor,
       "restore_performed",
-      `Restored database from uploaded backup (safety backup: ${safety.filename})`
+      `Restored backup (${attachmentFiles.length} attachment(s), safety backup: ${safety.filename})`
     );
 
     return { safetyBackupFilename: safety.filename };
@@ -2506,15 +2635,29 @@ export function dbDeleteExpense(id: string): {
   const db = getDb();
   const existing = db
     .prepare(
-      "SELECT amount_inr, expense_date, vendor_name FROM expenses WHERE id = ?"
+      "SELECT amount_inr, expense_date, vendor_name, attachment_stored_name FROM expenses WHERE id = ?"
     )
     .get(id) as
-    | { amount_inr: number; expense_date: string; vendor_name: string }
+    | {
+        amount_inr: number;
+        expense_date: string;
+        vendor_name: string;
+        attachment_stored_name: string;
+      }
     | undefined;
   if (!existing) {
     throw new Error("Expense entry not found.");
   }
   db.prepare("DELETE FROM expenses WHERE id = ?").run(id);
+  if (existing.attachment_stored_name) {
+    const filePath = path.join(
+      ATTACHMENTS_DIR,
+      path.basename(existing.attachment_stored_name)
+    );
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  }
   return {
     amountInr: Number(existing.amount_inr),
     expenseDate: String(existing.expense_date),
@@ -2963,4 +3106,398 @@ export function dbDeleteTransfer(id: string): {
     amountInr: Number(existing.amount_inr),
     transferDate: String(existing.transfer_date),
   };
+}
+
+// ---------- Expense Attachments ----------
+
+export function dbSaveExpenseAttachment(params: {
+  expenseId: string;
+  filename: string;
+  mime: string;
+  buffer: Buffer;
+}): { filename: string; mime: string; size: number } {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT attachment_stored_name FROM expenses WHERE id = ?")
+    .get(params.expenseId) as { attachment_stored_name: string } | undefined;
+  if (!existing) {
+    throw new Error("Expense entry not found.");
+  }
+
+  fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+  const ext =
+    params.mime === "application/pdf"
+      ? ".pdf"
+      : params.mime === "image/png"
+      ? ".png"
+      : ".jpg";
+  const storedName = `${params.expenseId}-${crypto.randomUUID()}${ext}`;
+  fs.writeFileSync(path.join(ATTACHMENTS_DIR, storedName), params.buffer);
+
+  db.prepare(
+    `UPDATE expenses SET
+      attachment_filename = ?, attachment_mime = ?, attachment_size = ?, attachment_stored_name = ?
+     WHERE id = ?`
+  ).run(
+    params.filename,
+    params.mime,
+    params.buffer.length,
+    storedName,
+    params.expenseId
+  );
+
+  if (existing.attachment_stored_name) {
+    const oldPath = path.join(
+      ATTACHMENTS_DIR,
+      path.basename(existing.attachment_stored_name)
+    );
+    if (fs.existsSync(oldPath)) {
+      fs.unlinkSync(oldPath);
+    }
+  }
+
+  return {
+    filename: params.filename,
+    mime: params.mime,
+    size: params.buffer.length,
+  };
+}
+
+export function dbGetExpenseAttachment(expenseId: string): {
+  filename: string;
+  mime: string;
+  buffer: Buffer;
+} | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      "SELECT attachment_filename, attachment_mime, attachment_stored_name FROM expenses WHERE id = ?"
+    )
+    .get(expenseId) as
+    | {
+        attachment_filename: string;
+        attachment_mime: string;
+        attachment_stored_name: string;
+      }
+    | undefined;
+  if (!row || !row.attachment_stored_name) return null;
+  const fullPath = path.join(
+    ATTACHMENTS_DIR,
+    path.basename(row.attachment_stored_name)
+  );
+  if (!fs.existsSync(fullPath)) return null;
+  return {
+    filename: row.attachment_filename || "attachment",
+    mime: row.attachment_mime || "application/octet-stream",
+    buffer: fs.readFileSync(fullPath),
+  };
+}
+
+export function dbDeleteExpenseAttachment(expenseId: string): {
+  filename: string;
+} {
+  const db = getDb();
+  const row = db
+    .prepare(
+      "SELECT attachment_filename, attachment_stored_name FROM expenses WHERE id = ?"
+    )
+    .get(expenseId) as
+    | { attachment_filename: string; attachment_stored_name: string }
+    | undefined;
+  if (!row) throw new Error("Expense entry not found.");
+  if (row.attachment_stored_name) {
+    const fullPath = path.join(
+      ATTACHMENTS_DIR,
+      path.basename(row.attachment_stored_name)
+    );
+    if (fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+    }
+  }
+  db.prepare(
+    `UPDATE expenses SET
+      attachment_filename = '', attachment_mime = '', attachment_size = 0, attachment_stored_name = ''
+     WHERE id = ?`
+  ).run(expenseId);
+  return { filename: row.attachment_filename || "attachment" };
+}
+
+// ---------- Recurring Expenses ----------
+
+const VALID_EXP_FREQUENCIES: RecurringExpenseFrequency[] = [
+  "Weekly",
+  "Monthly",
+  "Quarterly",
+  "Yearly",
+];
+
+function advanceDateByExpenseFrequency(
+  dateIso: string,
+  frequency: RecurringExpenseFrequency
+): string {
+  if (frequency === "Weekly") {
+    const [y, m, d] = dateIso.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + 7));
+    return dt.toISOString().slice(0, 10);
+  }
+  return advanceDateByFrequency(dateIso, frequency);
+}
+
+function validateRecurringExpensePayload(
+  db: DatabaseSync,
+  payload: Omit<RecurringExpenseTemplate, "id" | "createdAt">
+): Omit<RecurringExpenseTemplate, "id" | "createdAt"> {
+  const name = String(payload.name ?? "").trim();
+  if (!name) throw new Error("Template name is required.");
+  const categoryId = String(payload.categoryId ?? "").trim();
+  const cat = db
+    .prepare("SELECT id FROM expense_categories WHERE id = ?")
+    .get(categoryId);
+  if (!cat) throw new Error("Selected expense category does not exist.");
+
+  const amountInr = Number(payload.amountInr);
+  if (!Number.isFinite(amountInr) || amountInr <= 0) {
+    throw new Error("Amount must be greater than zero.");
+  }
+  if (!VALID_EXPENSE_MODES.includes(payload.paymentMode)) {
+    throw new Error("Invalid payment mode.");
+  }
+  const accountId = resolveAndValidateAccountId(
+    db,
+    payload.accountId,
+    payload.paymentMode
+  );
+  if (!VALID_EXP_FREQUENCIES.includes(payload.frequency)) {
+    throw new Error("Invalid frequency.");
+  }
+  const startDate = String(payload.startDate ?? "").trim();
+  const nextDueDate = String(payload.nextDueDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    throw new Error("Valid start date (YYYY-MM-DD) is required.");
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)) {
+    throw new Error("Valid next due date (YYYY-MM-DD) is required.");
+  }
+  const endDate = payload.endDate ? String(payload.endDate).trim() : undefined;
+  if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    throw new Error("Valid end date (YYYY-MM-DD) is required.");
+  }
+  const status: RecurringStatus =
+    payload.status === "Paused" ? "Paused" : "Active";
+
+  return {
+    name,
+    categoryId,
+    vendorName: String(payload.vendorName ?? "").trim(),
+    amountInr: Math.round(amountInr * 100) / 100,
+    paymentMode: payload.paymentMode,
+    accountId,
+    frequency: payload.frequency,
+    startDate,
+    nextDueDate,
+    endDate: endDate || undefined,
+    status,
+    notes: String(payload.notes ?? "").trim(),
+  };
+}
+
+export function dbAddRecurringExpense(
+  payload: Omit<RecurringExpenseTemplate, "id" | "createdAt">
+): RecurringExpenseTemplate {
+  const db = getDb();
+  const clean = validateRecurringExpensePayload(db, payload);
+  const created: RecurringExpenseTemplate = {
+    id: `recexp-${crypto.randomUUID()}`,
+    ...clean,
+    createdAt: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO recurring_expenses (
+      id, name, category_id, vendor_name, amount_inr, payment_mode, account_id,
+      frequency, start_date, next_due_date, end_date, status, notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    created.id,
+    created.name,
+    created.categoryId,
+    created.vendorName,
+    created.amountInr,
+    created.paymentMode,
+    created.accountId,
+    created.frequency,
+    created.startDate,
+    created.nextDueDate,
+    created.endDate ?? null,
+    created.status,
+    created.notes,
+    created.createdAt
+  );
+  return created;
+}
+
+export function dbUpdateRecurringExpense(
+  id: string,
+  payload: Omit<RecurringExpenseTemplate, "id" | "createdAt">
+): RecurringExpenseTemplate {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT created_at FROM recurring_expenses WHERE id = ?")
+    .get(id) as { created_at: string } | undefined;
+  if (!existing) throw new Error("Recurring expense template not found.");
+  const clean = validateRecurringExpensePayload(db, payload);
+  db.prepare(
+    `UPDATE recurring_expenses SET
+      name = ?, category_id = ?, vendor_name = ?, amount_inr = ?, payment_mode = ?,
+      account_id = ?, frequency = ?, start_date = ?, next_due_date = ?, end_date = ?,
+      status = ?, notes = ?
+     WHERE id = ?`
+  ).run(
+    clean.name,
+    clean.categoryId,
+    clean.vendorName,
+    clean.amountInr,
+    clean.paymentMode,
+    clean.accountId,
+    clean.frequency,
+    clean.startDate,
+    clean.nextDueDate,
+    clean.endDate ?? null,
+    clean.status,
+    clean.notes,
+    id
+  );
+  return {
+    id,
+    ...clean,
+    createdAt: existing.created_at,
+  };
+}
+
+export function dbDeleteRecurringExpense(id: string): { name: string } {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT name FROM recurring_expenses WHERE id = ?")
+    .get(id) as { name: string } | undefined;
+  if (!existing) throw new Error("Recurring expense template not found.");
+  db.prepare("DELETE FROM recurring_expenses WHERE id = ?").run(id);
+  return { name: existing.name };
+}
+
+export function dbRecordRecurringExpense(
+  templateId: string,
+  overrides?: {
+    expectedDueDate?: string;
+    expenseDate?: string;
+    amountInr?: number;
+    paymentMode?: ExpensePaymentMode;
+    accountId?: string;
+    notes?: string;
+  }
+): { expense: Expense; nextDueDate: string } {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const row = db
+      .prepare("SELECT * FROM recurring_expenses WHERE id = ?")
+      .get(templateId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("Recurring expense template not found.");
+    if (String(row.status) !== "Active") {
+      throw new Error("Paused recurring expense template cannot be recorded.");
+    }
+    const currentDue = String(row.next_due_date);
+    if (
+      overrides?.expectedDueDate &&
+      overrides.expectedDueDate !== currentDue
+    ) {
+      throw new Error(
+        `This cycle (${overrides.expectedDueDate}) has already been recorded or skipped.`
+      );
+    }
+
+    const freq = String(row.frequency) as RecurringExpenseFrequency;
+    const mode = (overrides?.paymentMode ??
+      String(row.payment_mode)) as ExpensePaymentMode;
+    const expensePayload = validateExpensePayload(db, {
+      expenseDate: overrides?.expenseDate ?? currentDue,
+      categoryId: String(row.category_id),
+      vendorName: String(row.vendor_name ?? ""),
+      amountInr:
+        overrides?.amountInr !== undefined
+          ? overrides.amountInr
+          : Number(row.amount_inr),
+      paymentMode: mode,
+      accountId: overrides?.accountId ?? String(row.account_id),
+      reference: "",
+      notes:
+        overrides?.notes !== undefined
+          ? overrides.notes
+          : String(row.notes ?? "") || `Recurring: ${String(row.name)}`,
+      vendorGstin: "",
+      gstRate: 0,
+      gstAmountInr: 0,
+    });
+
+    const expense: Expense = {
+      id: `exp-${crypto.randomUUID()}`,
+      ...expensePayload,
+      createdAt: new Date().toISOString(),
+    };
+    db.prepare(
+      `INSERT INTO expenses (
+        id, expense_date, category_id, vendor_name, amount_inr, payment_mode,
+        account_id, reference, notes, vendor_gstin, gst_rate, gst_amount_inr, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      expense.id,
+      expense.expenseDate,
+      expense.categoryId,
+      expense.vendorName,
+      expense.amountInr,
+      expense.paymentMode,
+      expense.accountId,
+      expense.reference,
+      expense.notes,
+      expense.vendorGstin,
+      expense.gstRate,
+      expense.gstAmountInr,
+      expense.createdAt
+    );
+
+    const nextDueDate = advanceDateByExpenseFrequency(currentDue, freq);
+    const endDate = row.end_date ? String(row.end_date) : undefined;
+    const nextStatus = endDate && nextDueDate > endDate ? "Paused" : "Active";
+
+    db.prepare(
+      "UPDATE recurring_expenses SET next_due_date = ?, status = ? WHERE id = ?"
+    ).run(nextDueDate, nextStatus, templateId);
+
+    return { expense, nextDueDate };
+  });
+}
+
+export function dbSkipRecurringExpenseCycle(
+  templateId: string,
+  expectedDueDate?: string
+): { name: string; nextDueDate: string } {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const row = db
+      .prepare("SELECT * FROM recurring_expenses WHERE id = ?")
+      .get(templateId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("Recurring expense template not found.");
+    const currentDue = String(row.next_due_date);
+    if (expectedDueDate && expectedDueDate !== currentDue) {
+      throw new Error(
+        `This cycle (${expectedDueDate}) has already been recorded or skipped.`
+      );
+    }
+    const freq = String(row.frequency) as RecurringExpenseFrequency;
+    const nextDueDate = advanceDateByExpenseFrequency(currentDue, freq);
+    const endDate = row.end_date ? String(row.end_date) : undefined;
+    const nextStatus =
+      endDate && nextDueDate > endDate ? "Paused" : String(row.status);
+    db.prepare(
+      "UPDATE recurring_expenses SET next_due_date = ?, status = ? WHERE id = ?"
+    ).run(nextDueDate, nextStatus, templateId);
+    return { name: String(row.name), nextDueDate };
+  });
 }

@@ -158,6 +158,32 @@ export interface Expense {
   vendorGstin: string;
   gstRate: number;
   gstAmountInr: number;
+  attachmentFilename?: string;
+  attachmentMime?: string;
+  attachmentSize?: number;
+  createdAt: string;
+}
+
+export type RecurringExpenseFrequency =
+  | "Weekly"
+  | "Monthly"
+  | "Quarterly"
+  | "Yearly";
+
+export interface RecurringExpenseTemplate {
+  id: string;
+  name: string;
+  categoryId: string;
+  vendorName: string;
+  amountInr: number;
+  paymentMode: ExpensePaymentMode;
+  accountId: string;
+  frequency: RecurringExpenseFrequency;
+  startDate: string; // YYYY-MM-DD
+  nextDueDate: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  status: RecurringStatus;
+  notes: string;
   createdAt: string;
 }
 

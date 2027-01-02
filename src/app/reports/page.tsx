@@ -394,6 +394,93 @@ export default function ReportsPage() {
     [otherIncomesInPeriod]
   );
 
+  // GST Input Credit (Purchases) in selected period
+  const gstInputCredit = useMemo(() => {
+    const eligible = expensesInPeriod.filter(
+      (e) => e.vendorGstin.trim() !== "" && e.gstAmountInr > 0
+    );
+    const excludedCount = expensesInPeriod.length - eligible.length;
+
+    const byVendorMap = new Map<
+      string,
+      {
+        vendorGstin: string;
+        vendorName: string;
+        count: number;
+        taxablePaise: number;
+        gstPaise: number;
+        totalPaise: number;
+      }
+    >();
+    const byRateMap = new Map<
+      number,
+      {
+        gstRate: number;
+        count: number;
+        taxablePaise: number;
+        gstPaise: number;
+        totalPaise: number;
+      }
+    >();
+
+    let totalTaxablePaise = 0;
+    let totalGstPaise = 0;
+    let totalAmountPaise = 0;
+
+    for (const e of eligible) {
+      const totalP = toPaise(e.amountInr);
+      const gstP = toPaise(e.gstAmountInr);
+      const taxableP = Math.max(0, totalP - gstP);
+      totalTaxablePaise += taxableP;
+      totalGstPaise += gstP;
+      totalAmountPaise += totalP;
+
+      const gstin = e.vendorGstin.trim().toUpperCase();
+      const vKey = `${gstin}||${e.vendorName || "Unnamed Vendor"}`;
+      const vEntry = byVendorMap.get(vKey) ?? {
+        vendorGstin: gstin,
+        vendorName: e.vendorName || "Unnamed Vendor",
+        count: 0,
+        taxablePaise: 0,
+        gstPaise: 0,
+        totalPaise: 0,
+      };
+      vEntry.count += 1;
+      vEntry.taxablePaise += taxableP;
+      vEntry.gstPaise += gstP;
+      vEntry.totalPaise += totalP;
+      byVendorMap.set(vKey, vEntry);
+
+      const rate = Number(e.gstRate ?? 0);
+      const rEntry = byRateMap.get(rate) ?? {
+        gstRate: rate,
+        count: 0,
+        taxablePaise: 0,
+        gstPaise: 0,
+        totalPaise: 0,
+      };
+      rEntry.count += 1;
+      rEntry.taxablePaise += taxableP;
+      rEntry.gstPaise += gstP;
+      rEntry.totalPaise += totalP;
+      byRateMap.set(rate, rEntry);
+    }
+
+    return {
+      eligibleCount: eligible.length,
+      excludedCount,
+      byVendor: Array.from(byVendorMap.values()).sort(
+        (a, b) => b.gstPaise - a.gstPaise
+      ),
+      byRate: Array.from(byRateMap.values()).sort(
+        (a, b) => a.gstRate - b.gstRate
+      ),
+      totalTaxablePaise,
+      totalGstPaise,
+      totalAmountPaise,
+    };
+  }, [expensesInPeriod]);
+
   // Profit & Loss + Cash-Flow Summary
   const plSummary = useMemo(() => {
     const invoiceGrossPaise = activeInvoicesInPeriod.reduce(
@@ -605,6 +692,57 @@ export default function ReportsPage() {
       downloadXlsx(
         `adnex-profit-loss-${periodLabel}.xlsx`,
         "Profit & Loss",
+        headers,
+        rows
+      );
+    }
+  };
+
+  const handleExportGstInputCredit = (fmt: "csv" | "xlsx") => {
+    const headers = [
+      "Group",
+      "Vendor GSTIN / Rate",
+      "Vendor Name",
+      "Bills",
+      "Taxable Value (INR)",
+      "GST Amount (INR)",
+      "Total (INR)",
+    ];
+    const rows: Array<Array<string | number>> = [
+      ...gstInputCredit.byVendor.map((v) => [
+        "By Vendor",
+        v.vendorGstin,
+        v.vendorName,
+        v.count,
+        (v.taxablePaise / 100).toFixed(2),
+        (v.gstPaise / 100).toFixed(2),
+        (v.totalPaise / 100).toFixed(2),
+      ]),
+      ...gstInputCredit.byRate.map((r) => [
+        "By GST Rate",
+        `${r.gstRate}%`,
+        "—",
+        r.count,
+        (r.taxablePaise / 100).toFixed(2),
+        (r.gstPaise / 100).toFixed(2),
+        (r.totalPaise / 100).toFixed(2),
+      ]),
+      [
+        "TOTAL",
+        "",
+        "",
+        gstInputCredit.eligibleCount,
+        (gstInputCredit.totalTaxablePaise / 100).toFixed(2),
+        (gstInputCredit.totalGstPaise / 100).toFixed(2),
+        (gstInputCredit.totalAmountPaise / 100).toFixed(2),
+      ],
+    ];
+    if (fmt === "csv") {
+      downloadCsv(`adnex-gst-input-credit-${periodLabel}.csv`, headers, rows);
+    } else {
+      downloadXlsx(
+        `adnex-gst-input-credit-${periodLabel}.xlsx`,
+        "GST Input Credit",
         headers,
         rows
       );
@@ -1789,6 +1927,151 @@ export default function ReportsPage() {
             </dl>
           </div>
         </div>
+      </section>
+
+      {/* GST Input Credit (Purchases) */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              GST Input Credit (Purchases)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Helper summary for when GST registration is active — verify with
+              your accountant before claiming input tax credit.{" "}
+              <span className="font-medium text-slate-700">
+                {gstInputCredit.excludedCount} expense
+                {gstInputCredit.excludedCount === 1 ? "" : "s"} without GST
+                details excluded.
+              </span>
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleExportGstInputCredit("csv")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Input Credit CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportGstInputCredit("xlsx")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Input Credit Excel
+            </button>
+          </div>
+        </div>
+
+        {gstInputCredit.eligibleCount === 0 ? (
+          <p className="text-sm text-slate-500">
+            No expenses with Vendor GSTIN and GST amount in this period.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                By Vendor
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b border-slate-200 text-xs text-slate-500">
+                    <tr>
+                      <th className="py-2 text-left">Vendor &amp; GSTIN</th>
+                      <th className="py-2 text-right">Taxable</th>
+                      <th className="py-2 text-right">GST</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {gstInputCredit.byVendor.map((v) => (
+                      <tr key={v.vendorGstin}>
+                        <td className="py-2">
+                          <div className="font-medium text-slate-800">
+                            {v.vendorName}
+                          </div>
+                          <div className="font-mono text-xs text-slate-500">
+                            {v.vendorGstin} ({v.count})
+                          </div>
+                        </td>
+                        <td className="py-2 text-right text-slate-700">
+                          {formatInrFromPaise(v.taxablePaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                        <td className="py-2 text-right font-semibold text-emerald-700">
+                          {formatInrFromPaise(v.gstPaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                By GST Rate
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b border-slate-200 text-xs text-slate-500">
+                    <tr>
+                      <th className="py-2 text-left">GST Rate</th>
+                      <th className="py-2 text-right">Bills</th>
+                      <th className="py-2 text-right">Taxable</th>
+                      <th className="py-2 text-right">GST</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {gstInputCredit.byRate.map((r) => (
+                      <tr key={r.gstRate}>
+                        <td className="py-2 font-medium text-slate-800">
+                          {r.gstRate}%
+                        </td>
+                        <td className="py-2 text-right text-slate-600">
+                          {r.count}
+                        </td>
+                        <td className="py-2 text-right text-slate-700">
+                          {formatInrFromPaise(r.taxablePaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                        <td className="py-2 text-right font-semibold text-emerald-700">
+                          {formatInrFromPaise(r.gstPaise, {
+                            showDecimals: true,
+                          })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-slate-200 font-semibold text-slate-900">
+                    <tr>
+                      <td className="py-2">Total</td>
+                      <td className="py-2 text-right">
+                        {gstInputCredit.eligibleCount}
+                      </td>
+                      <td className="py-2 text-right">
+                        {formatInrFromPaise(gstInputCredit.totalTaxablePaise, {
+                          showDecimals: true,
+                        })}
+                      </td>
+                      <td className="py-2 text-right text-emerald-700">
+                        {formatInrFromPaise(gstInputCredit.totalGstPaise, {
+                          showDecimals: true,
+                        })}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Top Customers & Top Items */}

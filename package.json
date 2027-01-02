@@ -1,6 +1,6 @@
 {
   "name": "adnex-invoice",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "main": "electron/main.js",
   "description": "Original GST invoice generator by ADNEX for Indian small businesses, agencies, and consultants.",

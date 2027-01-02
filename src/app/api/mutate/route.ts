@@ -11,6 +11,7 @@ import {
   dbAddOtherIncome,
   dbAddPayment,
   dbAddQuote,
+  dbAddRecurringExpense,
   dbAddRecurringTemplate,
   dbAddTransfer,
   dbConvertQuoteToInvoice,
@@ -19,11 +20,14 @@ import {
   dbDeleteMoneyAccount,
   dbDeleteOtherIncome,
   dbDeletePayment,
+  dbDeleteRecurringExpense,
   dbDeleteTransfer,
   dbGenerateInvoiceFromTemplate,
   dbIssueCreditNote,
   dbLogActivity,
   dbMarkInvoiceAsSent,
+  dbRecordRecurringExpense,
+  dbSkipRecurringExpenseCycle,
   dbUpdateBusinessProfile,
   dbUpdateCreditNote,
   dbUpdateExpense,
@@ -33,6 +37,7 @@ import {
   dbUpdateOtherIncome,
   dbUpdatePaymentAccount,
   dbUpdateQuote,
+  dbUpdateRecurringExpense,
   dbUpdateRecurringTemplate,
   dbUpdateTransfer,
   getFullState,
@@ -75,6 +80,11 @@ const ACTION_ROLES: Record<string, UserRole[]> = {
   addTransfer: ["Owner", "Admin"],
   updateTransfer: ["Owner", "Admin"],
   deleteTransfer: ["Owner", "Admin"],
+  addRecurringExpense: ["Owner", "Admin"],
+  updateRecurringExpense: ["Owner", "Admin"],
+  deleteRecurringExpense: ["Owner", "Admin"],
+  recordRecurringExpense: ["Owner", "Admin"],
+  skipRecurringExpenseCycle: ["Owner", "Admin"],
 };
 
 export async function POST(req: NextRequest) {
@@ -387,6 +397,67 @@ export async function POST(req: NextRequest) {
           user,
           "transfer_deleted",
           `Deleted transfer ₹${deleted.amountInr} on ${deleted.transferDate}`
+        );
+        break;
+      }
+      case "addRecurringExpense": {
+        const tpl = dbAddRecurringExpense(payload as never);
+        data = tpl;
+        dbLogActivity(
+          user,
+          "recurring_expense_created",
+          `Created recurring expense "${tpl.name}" (₹${tpl.amountInr}, ${tpl.frequency})`
+        );
+        break;
+      }
+      case "updateRecurringExpense": {
+        const tpl = dbUpdateRecurringExpense(
+          String(payload.id),
+          payload.template as never
+        );
+        data = tpl;
+        dbLogActivity(
+          user,
+          "recurring_expense_updated",
+          `Updated recurring expense "${tpl.name}" (${tpl.status})`
+        );
+        break;
+      }
+      case "deleteRecurringExpense": {
+        const deleted = dbDeleteRecurringExpense(String(payload.id));
+        data = deleted;
+        dbLogActivity(
+          user,
+          "recurring_expense_deleted",
+          `Deleted recurring expense "${deleted.name}"`
+        );
+        break;
+      }
+      case "recordRecurringExpense": {
+        const res = dbRecordRecurringExpense(
+          String(payload.templateId),
+          payload.overrides as never
+        );
+        data = res;
+        dbLogActivity(
+          user,
+          "recurring_expense_recorded",
+          `Recorded recurring expense ₹${res.expense.amountInr} on ${res.expense.expenseDate} (next due: ${res.nextDueDate})`
+        );
+        break;
+      }
+      case "skipRecurringExpenseCycle": {
+        const res = dbSkipRecurringExpenseCycle(
+          String(payload.templateId),
+          payload.expectedDueDate
+            ? String(payload.expectedDueDate)
+            : undefined
+        );
+        data = res;
+        dbLogActivity(
+          user,
+          "recurring_expense_skipped",
+          `Skipped recurring expense "${res.name}" cycle (next due: ${res.nextDueDate})`
         );
         break;
       }
